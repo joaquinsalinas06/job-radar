@@ -1,0 +1,21 @@
+greenhouse:
+  companies:
+    - stripe
+    - notion
+    - figma
+    - linear
+    - vercel
+
+lever:
+  companies:
+    - netflix
+    - airbnb
+    - reddit
+
+remoteok:
+  enabled: true
+  tags: [python, fastapi, react, typescript, node]
+
+remotive:
+  enabled: true
+  category: software-dev

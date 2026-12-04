@@ -1,0 +1,106 @@
+from contextlib import asynccontextmanager
+from typing import AsyncGenerator
+
+import structlog
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from sqlmodel import Session, select, col
+
+from apps.api.config import get_settings
+from apps.api.database import Job, create_db_and_tables, engine
+from apps.api.routers.cv import router as cv_router
+from apps.api.routers.matching import router as matching_router
+from apps.api.routers.pipeline import router as pipeline_router
+from apps.api.routers.scheduler import router as scheduler_router
+from apps.api.routers.settings import router as settings_router
+
+structlog.configure(
+    processors=[
+        structlog.processors.TimeStamper(fmt="iso"),
+        structlog.stdlib.add_log_level,
+        structlog.dev.ConsoleRenderer(),
+    ]
+)
+
+logger = structlog.get_logger(__name__)
+settings = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    logger.info("startup_begin")
+    create_db_and_tables()
+    logger.info("db_tables_ready")
+
+    from services.scheduler.jobs import scheduler, setup_jobs
+
+    if settings.scheduler_enabled:
+        setup_jobs(settings.ingestion_cron, settings.embedding_cron)
+        scheduler.start()
+        logger.info("scheduler.started", jobs=[j.id for j in scheduler.get_jobs()])
+    else:
+        logger.info("scheduler.disabled — on-demand only")
+
+    yield
+
+    if settings.scheduler_enabled:
+        scheduler.shutdown(wait=False)
+        logger.info("scheduler.stopped")
+
+
+app = FastAPI(title="Job Intelligence API", version="0.1.0", lifespan=lifespan)
+
+app.include_router(pipeline_router)
+app.include_router(matching_router)
+app.include_router(cv_router)
+app.include_router(scheduler_router)
+app.include_router(settings_router)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000", "http://localhost:3001", "http://localhost:3002", "http://localhost:3003"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health")
+async def health() -> dict:
+    db_status = "ok"
+    total_jobs = 0
+    scored_jobs = 0
+    applied_jobs = 0
+
+    try:
+        with Session(engine) as session:
+            total_jobs = len(session.exec(select(Job)).all())
+            scored_jobs = len(
+                session.exec(select(Job).where(col(Job.match_score).is_not(None))).all()
+            )
+            applied_jobs = len(
+                session.exec(select(Job).where(Job.status == "applied")).all()
+            )
+    except Exception:
+        logger.error("health.db_failed")
+        db_status = "error"
+
+    from services.llm.factory import get_ai_client
+
+    ai_client = get_ai_client()
+    ai_status = "ok" if await ai_client.is_available() else "unavailable"
+
+    from services.scheduler.jobs import get_scheduler_state
+
+    return {
+        "status": "ok",
+        "db": db_status,
+        "ai_provider": settings.ai_provider,
+        "ai": ai_status,
+        "scheduler": get_scheduler_state(),
+        "stats": {
+            "total_jobs": total_jobs,
+            "scored_jobs": scored_jobs,
+            "applied_jobs": applied_jobs,
+        },
+    }

@@ -1,0 +1,14 @@
+\section{Projects}
+((*- for proj in projects *))
+
+\textbf{((( proj.name )))} \hfill
+((*- if proj.url *))
+\href{((( proj.url )))}{\textit{((( proj.url_display | default(proj.url) )))}}
+((*- endif *))
+
+\begin{itemize}
+((*- for bullet in proj.bullets *))
+  \item ((( bullet.content )))
+((*- endfor *))
+\end{itemize}
+((*- endfor *))

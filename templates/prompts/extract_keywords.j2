@@ -1,0 +1,13 @@
+You are an ATS (Applicant Tracking System) keyword extractor. Given a job description, extract the most important keywords that an ATS would scan for.
+
+Rules:
+- Return a JSON array of strings, nothing else
+- Include: specific skills, certifications, methodologies, domain terms, role-specific buzzwords
+- Do NOT include generic words (experience, team, work, develop)
+- Exact phrases preferred (e.g., "test-driven development" not just "TDD")
+- Maximum 25 items
+
+Job description:
+{{ description }}
+
+Respond with ONLY a JSON array, example: ["REST API", "CI/CD", "agile", "microservices"]

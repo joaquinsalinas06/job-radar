@@ -1,0 +1,12 @@
+\section{Experience}
+((*- for job in experience_jobs *))
+
+\textbf{((( job.role )))} \hfill \textit{((( job.start_date ))) -- ((( job.end_date )))}\\
+\textit{((( job.company )))} \hfill \textit{((( job.location )))}
+
+\begin{itemize}
+((*- for bullet in job.bullets *))
+  \item ((( bullet.content )))
+((*- endfor *))
+\end{itemize}
+((*- endfor *))

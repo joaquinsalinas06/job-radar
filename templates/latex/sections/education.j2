@@ -1,0 +1,17 @@
+\section{Education}
+((*- for edu in education *))
+
+\textbf{((( edu.degree )))} \hfill \textit{((( edu.start_date ))) -- ((( edu.end_date )))}\\
+\textit{((( edu.institution )))} \hfill \textit{((( edu.location )))}\\
+((*- if edu.gpa *))
+GPA: ((( edu.gpa )))((( ' --- ' if edu.note else '' )))((( edu.note | default('') )))
+((*- endif *))
+((*- if edu.bullets *))
+
+\begin{itemize}
+((*- for bullet in edu.bullets *))
+  \item ((( bullet.content )))
+((*- endfor *))
+\end{itemize}
+((*- endif *))
+((*- endfor *))

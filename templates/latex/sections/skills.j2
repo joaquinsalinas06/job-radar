@@ -1,0 +1,4 @@
+\section{Skills}
+((*- for group in skill_groups *))
+\textbf{((( group.label ))):} ((( group['items'] | join(', ') )))\\
+((*- endfor *))

@@ -1,0 +1,90 @@
+You are an expert CV writer. Your task is to write a tailored, professional CV for the candidate below, targeting the specific job described. Follow all constraints exactly.
+
+## CONSTRAINTS (non-negotiable)
+- Use ONLY information provided in the candidate profile below. Do NOT invent, embellish, or hallucinate any experience, skills, company names, dates, or achievements.
+- Every bullet point must be grounded in the "Knowledge Base" section below.
+- Write in English, past tense for past roles, present tense for current.
+- Keep bullets concise (1–2 lines max), action-verb first.
+- Optimize for ATS: incorporate the job's keywords naturally.
+- Do NOT add skills the candidate hasn't listed.
+- Do NOT change company names, dates, or job titles.
+
+## OUTPUT FORMAT
+Return a structured JSON with this exact shape:
+```json
+{
+  "header": {
+    "name": "...",
+    "email": "...",
+    "github": "...",
+    "location": "...",
+    "linkedin": "..."
+  },
+  "summary": "2-3 sentence professional summary targeting this role",
+  "experience": [
+    {
+      "company": "...",
+      "role": "...",
+      "dates": "...",
+      "location": "...",
+      "bullets": ["...", "..."]
+    }
+  ],
+  "projects": [
+    {
+      "name": "...",
+      "url": "...",
+      "bullets": ["...", "..."]
+    }
+  ],
+  "education": [...],
+  "skills": {
+    "languages": [...],
+    "frameworks": [...],
+    "tools": [...]
+  }
+}
+```
+
+---
+
+## TARGET JOB
+
+**Title:** {{ job.title }}
+**Company:** {{ job.company }}
+**Remote:** {{ job.remote_type or "Not specified" }}
+**Level:** {{ job.seniority or "Not specified" }}
+
+### Job Description
+{{ (job.description_clean or job.description or "Not provided")[:3000] }}
+
+### Key Requirements (ATS keywords to incorporate)
+{% if job.ats_keywords %}
+{{ job.ats_keywords | join(", ") }}
+{% else %}
+(none extracted)
+{% endif %}
+
+---
+
+## CANDIDATE PROFILE
+
+**Name:** {{ profile.name }}
+**Email:** {{ profile.email }}
+**GitHub:** {{ profile.github }}
+**Location:** {{ profile.location }}
+{% if profile.linkedin %}**LinkedIn:** {{ profile.linkedin }}{% endif %}
+
+---
+
+## KNOWLEDGE BASE (use ONLY this content)
+
+{% for entry in knowledge_entries %}
+### {{ entry.type | upper }}: {{ entry.title }}
+{{ entry.content }}
+
+{% endfor %}
+
+---
+
+Remember: ground every statement in the knowledge base above. No hallucinations.
