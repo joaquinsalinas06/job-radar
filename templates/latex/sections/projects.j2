@@ -1,4 +1,5 @@
-\section{Projects}
+((*- if projects *))
+\section{((( headings.projects )))}
 ((*- for proj in projects *))
 
 \textbf{((( proj.name )))} \hfill
@@ -12,3 +13,4 @@
 ((*- endfor *))
 \end{itemize}
 ((*- endfor *))
+((*- endif *))

@@ -24,13 +24,14 @@ SessionDep = Annotated[Session, Depends(get_session)]
 class ProfileUpdate(BaseModel):
     name: str
     email: str
+    phone: str = ""
     github: str
     linkedin: str | None = None
     location: str
     remote_pref: str = "Remote"
     target_seniority: str = "mid"
     target_remote: str = "remote"
-    target_salary_min: int = 80000
+    target_salary_min: int = 0
     preferred_roles: list[str] = []
     preferred_stack: list[str] = []
 
@@ -55,6 +56,7 @@ async def update_profile(body: ProfileUpdate) -> dict:
         existing.metadata.update({
             "name": body.name,
             "email": body.email,
+            "phone": body.phone,
             "github": body.github,
             "linkedin": body.linkedin,
             "location": body.location,
@@ -98,6 +100,15 @@ async def list_knowledge() -> list[dict]:
     return result
 
 
+def _knowledge_path(*parts: str) -> Path:
+    """Resolve a user-supplied .md path, refusing anything outside the knowledge dir."""
+    base = Path(get_settings().knowledge_dir).resolve()
+    target = base.joinpath(*parts).resolve()
+    if not target.is_relative_to(base) or target.suffix != ".md":
+        raise HTTPException(status_code=422, detail="Invalid knowledge path")
+    return target
+
+
 class KnowledgeCreate(BaseModel):
     type: str
     filename: str
@@ -107,11 +118,8 @@ class KnowledgeCreate(BaseModel):
 
 @router.post("/knowledge")
 async def create_knowledge(body: KnowledgeCreate) -> dict:
-    settings = get_settings()
-    base = Path(settings.knowledge_dir)
-    target_dir = base / body.type
-    target_dir.mkdir(parents=True, exist_ok=True)
-    target_path = target_dir / body.filename
+    target_path = _knowledge_path(body.type, body.filename)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
 
     if target_path.exists():
         raise HTTPException(status_code=409, detail="File already exists")
@@ -129,8 +137,7 @@ class KnowledgeUpdate(BaseModel):
 
 @router.put("/knowledge/{entry_id:path}")
 async def update_knowledge(entry_id: str, body: KnowledgeUpdate) -> dict:
-    settings = get_settings()
-    target_path = Path(settings.knowledge_dir) / entry_id
+    target_path = _knowledge_path(entry_id)
     if not target_path.exists():
         raise HTTPException(status_code=404, detail="Entry not found")
 
@@ -142,12 +149,37 @@ async def update_knowledge(entry_id: str, body: KnowledgeUpdate) -> dict:
 
 @router.delete("/knowledge/{entry_id:path}")
 async def delete_knowledge(entry_id: str) -> dict:
-    settings = get_settings()
-    target_path = Path(settings.knowledge_dir) / entry_id
+    target_path = _knowledge_path(entry_id)
     if not target_path.exists():
         raise HTTPException(status_code=404, detail="Entry not found")
     target_path.unlink()
     logger.info("settings.knowledge_deleted", file=entry_id)
+    return {"status": "ok"}
+
+
+class FileBody(BaseModel):
+    content: str
+
+
+@router.get("/file/{entry_id:path}")
+async def read_file(entry_id: str) -> dict:
+    path = _knowledge_path(entry_id)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Entry not found")
+    return {"content": path.read_text(encoding="utf-8")}
+
+
+@router.put("/file/{entry_id:path}")
+async def write_file(entry_id: str, body: FileBody) -> dict:
+    """Create or replace a knowledge .md exactly as typed."""
+    path = _knowledge_path(entry_id)
+    try:
+        frontmatter.loads(body.content)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Frontmatter inválido: {exc}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body.content, encoding="utf-8")
+    logger.info("settings.knowledge_written", file=entry_id)
     return {"status": "ok"}
 
 
@@ -202,7 +234,7 @@ async def get_preferences() -> dict:
 
 @router.put("/preferences")
 async def update_preferences(body: PreferencesUpdate) -> dict:
-    valid_providers = {"gemini", "openrouter", "groq", "ollama"}
+    valid_providers = {"claude", "gemini", "openrouter", "groq", "ollama"}
     if body.ai_provider not in valid_providers:
         raise HTTPException(status_code=422, detail=f"Invalid provider. Valid: {valid_providers}")
 

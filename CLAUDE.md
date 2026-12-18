@@ -6,7 +6,9 @@ Reglas permanentes de este proyecto. Léelas antes de tocar cualquier archivo.
 
 ## Qué es este sistema
 
-Pipeline de automatización de búsqueda de trabajo y generación dinámica de CVs. Diseñado para correr hosteado (DigitalOcean/Railway) sin depender de hardware local. El usuario controla todo desde el frontend — no hay cron automático a menos que se active explícitamente.
+Pipeline de búsqueda de trabajo y generación de CVs. **Local-first y de un solo usuario:** corre en la Mac del dueño; sin auth, sin `user_id`, sin hosting. Otra persona usa su propia copia, con su `knowledge/`, su DB y su propia cuenta de Claude. El pipeline solo corre cuando el usuario lo dispara desde el frontend.
+
+En el código hoy (2026-12-07): relevancia con Kev-4B local, Claude por suscripción vía `claude-agent-sdk` (nunca créditos de API), fuentes de Perú y posts informales, memoria que aprende y postulación en lote. Se arranca con `./start.sh`.
 
 ---
 
@@ -17,24 +19,26 @@ Pipeline de automatización de búsqueda de trabajo y generación dinámica de C
 | Backend | Python 3.12+, FastAPI, Pydantic v2, SQLModel |
 | Frontend | Next.js 15, TypeScript, Tailwind v4, shadcn/ui |
 | Base de datos | SQLite + sqlite-vec |
-| AI principal | Gemini API / OpenRouter / Groq (sin Ollama en servidor) |
-| AI fallback | Ollama (solo disponible en desarrollo local) |
+| AI | Claude (suscripción) + Kev-4B local · Ollama para embeddings |
+| AI fallback | Gemini / OpenRouter / Groq vía el factory |
 | Scraping | httpx + BeautifulSoup |
 | PDF | pdflatex |
 | Scheduling | APScheduler — DESACTIVADO por defecto (SCHEDULER_ENABLED=false) |
-| Contenedores | Docker Compose |
+| Contenedores | Docker Compose (opcional) |
 
 ---
 
 ## Design system — fuente de verdad de la UI
 
-El diseño base del frontend viene de `job-intelligence-dashboard/` (plantilla v0 dentro del repo).
+La referencia visual es la UI actual de `apps/web`.
 
 **Reglas de diseño que NO se negocian:**
-- **Fuente:** Geist Sans + Geist Mono (Google Fonts) — las mismas del template v0
+- **Fuente:** Geist Sans + Geist Mono (Google Fonts)
 - **Tema:** Dark mode único, sin light mode
-- **Paleta dark:** bg `#09090b`, card `#121214`, border `#27272a`, muted `#a1a1a6`
-- **Layout:** Sidebar fijo izquierdo (w-56) + main content + activity panel derecho (w-72)
+- **Paleta:** carbón con tinte salvia, monocromática, ni negro puro ni blanco puro; con grano. Los tokens viven en `app/globals.css` (bg `#171916`, card `#1e211d`, sage `#98a590`, fg `#e6e7e0`)
+- **Layout:** Sidebar fijo izquierdo (w-56, se colapsa bajo `lg`) + main content + activity panel derecho en Ofertas
+- **Movimiento:** `--ease-out`/`--ease-in-out`, `ViewTransition` vía `components/morph.tsx`, utilidades `rise`/`grow-x`; siempre respetar reduced motion
+- **Procesos visibles:** toda acción larga dice qué está haciendo (`components/working.tsx`, `search-stage.tsx`); sin progreso inventado
 - **Componentes:** shadcn/ui como base, sin reescribir lo que ya existe
 - **Animaciones:** `tw-animate-css` para transiciones sutiles — hover, aparición de cards
 - **Score badges:** emerald para ≥85%, amber para ≥70%, zinc para <70%
@@ -43,34 +47,25 @@ El diseño base del frontend viene de `job-intelligence-dashboard/` (plantilla v
 
 **Antes de cualquier cambio de UI:** consultar `ui-ux-pro-max` con el contexto "SaaS job intelligence dashboard, Geist font, zinc/emerald/amber palette, dark mode, 3-column layout".
 
-**El template v0 está en:** `job-intelligence-dashboard/app/page.tsx` — usarlo como referencia visual antes de construir cualquier página nueva.
-
 ---
 
 ## Estructura — lo que existe hoy
 
 ```
-apps/api/
-  main.py, config.py, database.py
-  routers/ → pipeline.py, cv.py, matching.py, scheduler.py
-
-apps/web/
-  app/ → page.tsx, jobs/[id]/, cv/, pipeline/
-  components/ → nav.tsx, score-badge.tsx, ui/
-  lib/ → api.ts, types.ts
-
-services/
-  ingestion/  → pipeline.py, greenhouse.py, lever.py, remoteok.py, remotive.py
-  matching/   → engine.py, scorer.py, profile.py
-  embeddings/ → client.py, store.py
-  cv/         → parser.py, selector.py, renderer.py, validator.py
-  llm/        → client.py  ← OllamaClient acoplado, pendiente refactor
-  scheduler/  → jobs.py
-
-knowledge/    → profile.md, experience/, projects/, skills/, education/
-templates/    → latex/main.j2, prompts/
-config/       → sources.yaml
+apps/api/    → main.py, config.py, database.py, routers/{pipeline,cv,matching,assistant,batch,learning,scheduler,settings}.py
+apps/web/    → app/{page, jobs/[id], apply, cv, chat, status, pipeline, settings}, components/, lib/{api,types,search-store}.ts
+services/    → ingestion, normalization, deduplication, extraction, classify (Kev), embeddings, matching,
+               cv, ats, knowledge, llm (factory.py, claude.py), apply, insights.py, quality.py
+.claude/skills/ → postular (la usa el usuario) y las que invoca el backend (cv-tailor, job-brief, …)
+knowledge/   → plantilla versionada; los datos reales viven en data/knowledge/ (KNOWLEDGE_DIR en .env, fuera de git)
+templates/   → latex/main.j2 + sections/, prompts/
+config/      → sources, ranking, classifier, skill_aliases (.yaml): nada de números mágicos en el código
+tests/       → pytest; datos de prueba en tests/fixtures/knowledge
 ```
+
+- `services/ingestion/pipeline.py::iter_pipeline` es el único camino de ingesta.
+- El CV se genera solo desde `knowledge/` (no existe `base.tex`).
+- Tests: `.venv/bin/python -m pytest -q` (venv con Python 3.12).
 
 ---
 
@@ -102,9 +97,11 @@ config/       → sources.yaml
 
 ## Reglas de implementación
 
-**AI Provider es intercambiable.** Todo LLM call pasa por `get_ai_client()` en `services/llm/factory.py`. El resto del sistema no sabe qué proveedor está activo. Ollama es fallback solo para desarrollo local.
+**El texto de un aviso es dato no confiable.** Claude lo lee sin herramientas de archivos, shell ni DB; el chat no recibe datos de contacto.
 
-**Scheduler desactivado por defecto.** Si `SCHEDULER_ENABLED=false` (default), APScheduler no arranca. El pipeline solo corre cuando el usuario lo dispara desde el frontend. Si está hosteado en Railway/DigitalOcean, no hay cron automático.
+**AI Provider es intercambiable.** Todo LLM call pasa por `get_ai_client()` en `services/llm/factory.py`. El resto del sistema no sabe qué proveedor está activo.
+
+**Scheduler desactivado por defecto.** Si `SCHEDULER_ENABLED=false` (default), APScheduler no arranca. El pipeline solo corre cuando el usuario lo dispara desde el frontend.
 
 **SSE para operaciones largas.** Pipeline de ingestion usa Server-Sent Events — el frontend ve los jobs "cayendo" en tiempo real. No WebSockets.
 
@@ -136,7 +133,7 @@ config/       → sources.yaml
 
 ```env
 # AI Provider
-AI_PROVIDER=gemini              # gemini | openrouter | groq | ollama
+AI_PROVIDER=claude              # claude (suscripción) | gemini | openrouter | groq | ollama
 GEMINI_API_KEY=
 OPENROUTER_API_KEY=
 GROQ_API_KEY=
@@ -154,9 +151,12 @@ INGESTION_CRON=0 8 * * *
 EMBEDDING_CRON=30 8 * * *
 
 # API
-API_HOST=0.0.0.0
+API_HOST=127.0.0.1
 API_PORT=8000
 DATABASE_URL=sqlite:///./data/jobs.db
+
+# Postulación: true llena formularios sin enviar
+APPLY_DRY_RUN=false
 
 # PDF
 LATEX_COMPILER=pdflatex

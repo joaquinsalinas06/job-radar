@@ -6,7 +6,7 @@ import structlog
 from apps.api.database import Job, KnowledgeEntry
 from services.embeddings.chunker import chunk_text
 from services.llm.base import AIClient
-from services.llm.factory import get_ai_client
+from services.llm.factory import get_embed_client
 
 logger = structlog.get_logger(__name__)
 
@@ -26,7 +26,7 @@ def _truncate_text(text: str, max_tokens: int = _MAX_TOKENS) -> str:
 
 
 async def embed_text(text: str, client: Optional[AIClient] = None) -> list[float]:
-    c = client or get_ai_client()
+    c = client or get_embed_client()
     embedding = await c.embed(_truncate_text(text))
     return _normalize(embedding)
 
@@ -62,7 +62,7 @@ async def embed_profile(
     all_text = "\n\n".join(e.content for e in entries)
     chunks = chunk_text(all_text, max_tokens=_MAX_TOKENS)
 
-    c = client or get_ai_client()
+    c = client or get_embed_client()
 
     embeddings = []
     for chunk in chunks[:20]:

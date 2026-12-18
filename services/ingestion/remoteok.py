@@ -13,7 +13,7 @@ _RELEVANT_TAGS = {"python", "fastapi", "react", "typescript", "node", "django", 
 
 class RemoteOKIngester(BaseIngester):
     name = "remoteok"
-    base_url = "https://remoteok.io/api"
+    base_url = "https://remoteok.com/api"
 
     def __init__(self, tags: list[str] | None = None) -> None:
         self._tags = {t.lower() for t in (tags or _RELEVANT_TAGS)}

@@ -16,7 +16,7 @@ from apps.api.config import get_settings
 from services.embeddings.client import embed_knowledge_entry
 from services.embeddings.store import upsert_knowledge_embedding
 from services.knowledge.parser import parse_knowledge_base
-from services.llm.client import OllamaClient
+from services.llm.factory import get_embed_client
 from sqlalchemy import text
 from sqlmodel import Session, select
 
@@ -25,9 +25,9 @@ async def main() -> None:
     settings = get_settings()
     create_db_and_tables()
 
-    client = OllamaClient()
-    if not await client._health_check():
-        print("ERROR: Ollama not available at", settings.ollama_host)
+    client = get_embed_client()
+    if not await client.is_available():
+        print("ERROR: AI provider not available:", settings.ai_provider)
         sys.exit(1)
 
     base = Path(settings.knowledge_dir)
@@ -66,9 +66,11 @@ async def main() -> None:
                     db_entry = entry
                     new_count += 1
 
+                session.commit()  # release SQLite's write lock before the vector connection writes
                 try:
                     emb = await embed_knowledge_entry(db_entry, client)
                     upsert_knowledge_embedding(db_entry.id, emb, conn)
+                    conn.commit()
                 except Exception as exc:
                     print(f"  ! Embed failed for {db_entry.source_file}[{db_entry.chunk_index}]: {exc}")
 

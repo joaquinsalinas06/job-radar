@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     # AI Provider
-    ai_provider: str = "gemini"
+    ai_provider: str = "claude"
     gemini_api_key: str = ""
     openrouter_api_key: str = ""
     groq_api_key: str = ""
@@ -19,9 +19,21 @@ class Settings(BaseSettings):
     ollama_embed_model: str = "nomic-embed-text"
     ollama_chat_model: str = "llama3.1:8b"
 
+    # Kev (local decision model, https://github.com/jaredpalmer/kev)
+    kev_url: str = "http://127.0.0.1:8009"
+
+    # Optional sources
+    jooble_api_key: str = ""
+    reddit_client_id: str = ""
+    reddit_client_secret: str = ""
+
     # FastAPI
-    api_host: str = "0.0.0.0"
+    api_host: str = "127.0.0.1"
     api_port: int = 8000
+
+    claude_batch_config_dir: str = ""  # e.g. ~/.claude-z; empty = same account as the rest
+    data_dir: str = "./data"
+    apply_dry_run: bool = False  # true: fill forms and screenshot, never click submit
 
     # Database
     database_url: str = "sqlite:///./data/jobs.db"
@@ -41,7 +53,7 @@ class Settings(BaseSettings):
     # User profile preferences
     target_seniority: str = "mid"
     target_remote: str = "remote"
-    target_salary_min: int = 80_000
+    target_salary_min: int = 0  # soles per month
     knowledge_dir: str = "./knowledge"
 
 

@@ -6,6 +6,8 @@
 @theme inline {
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --color-raised: var(--raised);
+  --color-sage: var(--sage);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -30,6 +32,8 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --ease-in-out: cubic-bezier(.77, 0, .175, 1);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -45,81 +49,158 @@
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
+  /* Carbón con tinte salvia: ni negro puro ni blanco puro. Monocromo; el color solo informa. */
+  --background: #171916;
+  --foreground: #e6e7e0;
+  --card: #1e211d;
+  --card-foreground: #e6e7e0;
+  --raised: #262a24;
+  --sage: #98a590;
+  --popover: #242722;
+  --popover-foreground: #e6e7e0;
+  --primary: #dfe2d8;
+  --primary-foreground: #1b1d1a;
+  --secondary: #272b25;
+  --secondary-foreground: #e6e7e0;
+  --muted: #2a2e28;
+  --muted-foreground: #a2a99b;
+  --accent: #2e332c;
+  --accent-foreground: #eceee6;
+  --destructive: #d9776b;
+  --destructive-foreground: #f0b3aa;
+  --border: #30352e;
+  --input: #3a4037;
+  --ring: #98a590;
+  --chart-1: #98a590;
+  --chart-2: #c9cec0;
+  --chart-3: #6f7a69;
+  --chart-4: #d6a85c;
+  --chart-5: #d9776b;
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
-}
-
-.dark {
-  --background: #09090b;
-  --foreground: #fafafa;
-  --card: #121214;
-  --card-foreground: #fafafa;
-  --popover: #121214;
-  --popover-foreground: #fafafa;
-  --primary: #ffffff;
-  --primary-foreground: #09090b;
-  --secondary: #18181b;
-  --secondary-foreground: #fafafa;
-  --muted: #3f3f46;
-  --muted-foreground: #a1a1a6;
-  --accent: #6b7280;
-  --accent-foreground: #09090b;
-  --destructive: #ef4444;
-  --destructive-foreground: #fca5a5;
-  --border: #27272a;
-  --input: #27272a;
-  --ring: #ffffff;
-  --chart-1: #10b981;
-  --chart-2: #6b7280;
-  --chart-3: #8b5cf6;
-  --chart-4: #f59e0b;
-  --chart-5: #ec4899;
-  --sidebar: #09090b;
-  --sidebar-foreground: #fafafa;
-  --sidebar-primary: #ffffff;
-  --sidebar-primary-foreground: #09090b;
-  --sidebar-accent: #6b7280;
-  --sidebar-accent-foreground: #fafafa;
-  --sidebar-border: #27272a;
-  --sidebar-ring: #ffffff;
+  --sidebar: #1a1c19;
+  --sidebar-foreground: #e6e7e0;
+  --sidebar-primary: #dfe2d8;
+  --sidebar-primary-foreground: #1b1d1a;
+  --sidebar-accent: #2e332c;
+  --sidebar-accent-foreground: #eceee6;
+  --sidebar-border: #2b2f29;
+  --sidebar-ring: #98a590;
+  color-scheme: dark;
 }
 
 @layer base {
-  * {
-    @apply border-border outline-ring/50;
+  * { @apply border-border outline-ring/60; }
+  body { @apply bg-background text-foreground; }
+  /* Grano de papel, como en el portafolio. */
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    pointer-events: none;
+    background: url('/noise.svg') repeat;
+    opacity: .045;
+    transform: translateZ(0); /* capa propia: el scroll no lo repinta */
   }
-  body {
-    @apply bg-background text-foreground;
+  ::selection { background: var(--primary); color: var(--primary-foreground); }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  button, [role='button'], select, summary, label:has(> input) { cursor: pointer; }
+  button:disabled { cursor: default; }
+  input[type='checkbox'] { accent-color: var(--sage); }
+}
+
+@layer components {
+  /* Superficie con relieve: luz arriba, sombra abajo. */
+  .surface {
+    background: linear-gradient(180deg, color-mix(in oklab, var(--card), white 2.5%), var(--card));
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / .035), 0 1px 2px rgb(0 0 0 / .22);
+  }
+  .surface-hover {
+    transition: transform 180ms var(--ease-out), border-color 180ms ease, box-shadow 180ms ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .surface-hover:hover {
+      transform: translateY(-1px);
+      border-color: color-mix(in oklab, var(--sage), transparent 45%);
+      box-shadow: inset 0 1px 0 rgb(255 255 255 / .05), 0 10px 24px -12px rgb(0 0 0 / .6);
+    }
+  }
+  .surface-hover:active { transform: scale(.992); }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: .375rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: color-mix(in oklab, var(--raised), transparent 35%);
+    padding: .125rem .625rem;
+    font-size: .75rem;
+    line-height: 1.25rem;
+    color: var(--muted-foreground);
+  }
+  .chip > svg { width: .75rem; height: .75rem; }
+  .field {
+    height: 2.25rem;
+    border-radius: calc(var(--radius) - 2px);
+    border: 1px solid var(--input);
+    background: var(--card);
+    padding-inline: .625rem;
+    font-size: .875rem;
+    transition: border-color 150ms ease;
+  }
+  .field:hover { border-color: color-mix(in oklab, var(--sage), transparent 35%); }
+  /* Las tarjetas fuera de pantalla no se pintan: scroll ligero con cientos. */
+  .lazy-card { content-visibility: auto; contain-intrinsic-size: auto 118px; }
+  .eyebrow {
+    font-family: var(--font-geist-mono);
+    font-size: .6875rem;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
   }
 }
+
+/* Movimiento: entradas escalonadas y cortas (transform + opacity, salvo barras). */
+@utility rise {
+  animation: rise 320ms var(--ease-out) both;
+  animation-delay: calc(min(var(--i, 0), 12) * 35ms);
+}
+@utility grow-x {
+  transform-origin: left;
+  animation: grow-x 600ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 60ms);
+}
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes grow-x { from { transform: scaleX(0); } }
+@keyframes ring-in { from { stroke-dashoffset: 100; } }
+@keyframes sweep { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* View transitions: las tarjetas se reordenan y el título/puntaje viajan al detalle. */
+::view-transition-group(*) { animation-duration: 340ms; animation-timing-function: var(--ease-in-out); }
+::view-transition-old(*) { animation-duration: 140ms; animation-timing-function: ease; }
+::view-transition-new(*) { animation-duration: 260ms; animation-timing-function: var(--ease-out); }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
+
+/* Escenario de búsqueda */
+.stage-open { animation: stage-open 420ms var(--ease-out) both; }
+.stage-draw { animation: stage-draw 700ms var(--ease-in-out) both; }
+.stage-pop { animation: stage-pop 420ms var(--ease-out) both; }
+.stage-ping { animation: stage-ping 1.8s var(--ease-out) infinite both; }
+.stage-dot { transition: transform 620ms var(--ease-in-out); }
+@keyframes stage-open { from { opacity: 0; transform: translateY(-10px) scale(.985); } }
+@keyframes stage-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes stage-pop { from { opacity: 0; transform: scale(.6); } }
+@keyframes stage-ping { from { transform: scale(1); opacity: .7; } to { transform: scale(2.6); opacity: 0; } }

@@ -1,25 +1,28 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { getJob, generateCV, pdfUrl } from '@/lib/api'
-import type { Job, GenerateCVResult } from '@/lib/types'
+import {
+  AppWindow, ArrowLeft, ExternalLink, Globe, GraduationCap, Mail, MapPin, RefreshCw, TriangleAlert,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { getJob, getJobContext, makeInsights, openInBrowser } from '@/lib/api'
+import { previews } from '@/lib/search-store'
+import type { Job, JobContext } from '@/lib/types'
 import { ScoreBadge } from '@/components/score-badge'
+import { JobInsights } from '@/components/job-insights'
+import { Fit, Overview } from '@/components/job-brief'
+import { CVEditor } from '@/components/cv-editor'
+import { Chat } from '@/components/chat'
+import { OfferPanel } from '@/components/offer'
+import { Morph } from '@/components/morph'
+import { Working } from '@/components/working'
+import { EmptyState } from '@/components/page-header'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Cell,
-  ResponsiveContainer,
-  Tooltip,
-} from 'recharts'
-import { ArrowLeft, FileText, Loader2, ExternalLink, Download } from 'lucide-react'
-import { toast } from 'sonner'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
-const SCORE_KEYS = ['semantic', 'keyword', 'skill', 'seniority', 'preferences'] as const
+const REMOTE_LABEL: Record<string, string> = { remote: 'Remoto', hybrid: 'Híbrido', onsite: 'Presencial' }
 
 export default function JobDetailPage() {
   const params = useParams<{ id: string }>()
@@ -27,339 +30,142 @@ export default function JobDetailPage() {
   const jobId = parseInt(params.id)
 
   const [job, setJob] = useState<Job | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [context, setContext] = useState<JobContext | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [generating, setGenerating] = useState(false)
-  const [cvResult, setCvResult] = useState<GenerateCVResult | null>(null)
+  const [tagging, setTagging] = useState(false)
+  const [tagError, setTagError] = useState<string | null>(null)
+
+  const tag = useCallback((force: boolean) => {
+    setTagging(true)
+    setTagError(null)
+    makeInsights(jobId, force)
+      .then(setContext)
+      .catch((e) => setTagError(e instanceof Error ? e.message : 'Claude no respondió'))
+      .finally(() => setTagging(false))
+  }, [jobId])
 
   useEffect(() => {
     getJob(jobId)
       .then(setJob)
-      .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load job'))
-      .finally(() => setLoading(false))
-  }, [jobId])
+      .catch((e) => setError(e instanceof Error ? e.message : 'No se pudo cargar la oferta'))
+    // Si aún no está etiquetada, se etiqueta sola.
+    getJobContext(jobId)
+      .then((c) => { setContext(c); if (!c.insights) tag(false) })
+      .catch((e) => setTagError(e instanceof Error ? e.message : 'No se pudo cargar el análisis'))
+  }, [jobId, tag])
 
-  const handleGenerate = async () => {
-    setGenerating(true)
-    try {
-      const result = await generateCV(jobId)
-      setCvResult(result)
-      toast.success(`CV generated — ATS ${Math.round(result.ats_score * 100)}%`)
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'CV generation failed')
-    } finally {
-      setGenerating(false)
-    }
-  }
-
-  const chartData = job?.score_breakdown
-    ? SCORE_KEYS.map((k) => ({
-        key: k,
-        value: Math.round((job.score_breakdown![k] ?? 0) * 100),
-      }))
-    : null
+  // La tarjeta pulsada pinta el encabezado antes de que responda la API.
+  const header = job ?? previews.get(jobId) ?? null
 
   if (error) {
     return (
-      <div className="p-6 text-xs text-destructive">{error}</div>
+      <EmptyState icon={TriangleAlert} title="No se pudo abrir la oferta">
+        <p className="mb-3 break-words">{error}</p>
+        <Button variant="outline" onClick={() => router.push('/')}><ArrowLeft /> Volver a ofertas</Button>
+      </EmptyState>
     )
   }
 
   return (
-    <div className="p-6 space-y-4 max-w-4xl">
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => router.back()}
-        className="text-muted-foreground -ml-1"
-      >
-        <ArrowLeft className="size-3.5" />
-        Back
-      </Button>
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-6xl space-y-5 px-8 py-6">
+        <Button variant="ghost" size="sm" onClick={() => router.back()} className="-ml-2 text-muted-foreground">
+          <ArrowLeft /> Volver
+        </Button>
 
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4">
-        <div className="space-y-1">
-          {loading ? (
+        <header className="flex flex-wrap items-center gap-5">
+          {header ? (
             <>
-              <Skeleton className="h-6 w-64" />
-              <Skeleton className="h-4 w-32" />
+              <Morph name={`job-${jobId}-score`}>
+                <ScoreBadge score={header.match_score} size="md" />
+              </Morph>
+              <div className="min-w-60 flex-1">
+                <Morph name={`job-${jobId}-title`}>
+                  <h1 className="w-fit max-w-full text-2xl font-medium tracking-tight text-balance">{header.title}</h1>
+                </Morph>
+                <p className="text-sm text-muted-foreground">{header.company}</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {header.location && <span className="chip"><MapPin /> {header.location}</span>}
+                  {header.remote_type && <span className="chip"><Globe /> {REMOTE_LABEL[header.remote_type] ?? header.remote_type}</span>}
+                  {header.seniority && <span className="chip"><GraduationCap /> {header.seniority}</span>}
+                  {job?.apply_email && <span className="chip"><Mail /> {job.apply_email}</span>}
+                  <span className="chip font-mono">{header.source}</span>
+                </div>
+              </div>
+              {job?.url && (
+                <div className="flex gap-2">
+                  <Button variant="outline" asChild>
+                    <a href={job.url} target="_blank" rel="noopener noreferrer"><ExternalLink /> Ver aviso</a>
+                  </Button>
+                  <Button variant="outline" title="Abre el aviso en el navegador donde ya iniciaste sesión"
+                    onClick={() => openInBrowser(jobId)
+                      .then(() => toast.success('Abriendo en tu navegador de postulación…'))
+                      .catch((e) => toast.error(e instanceof Error ? e.message : 'No se pudo abrir'))}>
+                    <AppWindow /> Con mi sesión
+                  </Button>
+                </div>
+              )}
             </>
           ) : (
-            <>
-              <h1 className="text-xl font-mono font-semibold">{job?.title}</h1>
-              <p className="text-sm text-muted-foreground">{job?.company}</p>
-            </>
+            <Skeleton className="h-24 w-full" />
           )}
-        </div>
-        {loading ? (
-          <Skeleton className="h-7 w-16" />
-        ) : (
-          <ScoreBadge score={job?.match_score ?? null} size="md" />
+        </header>
+
+        {(job?.location_note || job?.discard_reason) && (
+          <p className="surface rise flex items-center gap-2 px-4 py-2.5 text-sm text-amber-400">
+            <TriangleAlert className="size-4 shrink-0" /> {job.discard_reason ?? job.location_note}
+          </p>
         )}
-      </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-        {/* Left: details + chart */}
-        <div className="md:col-span-3 space-y-4">
-          {/* Meta */}
-          <div className="bg-card border border-border rounded-lg p-4">
-            {loading ? (
-              <div className="space-y-2">
-                {Array.from({ length: 4 }).map((_, i) => (
-                  <Skeleton key={i} className="h-4 w-full" />
-                ))}
-              </div>
-            ) : (
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
-                <div>
-                  <dt className="text-muted-foreground">Remote</dt>
-                  <dd className="capitalize font-medium mt-0.5">
-                    {job?.remote_type ?? '—'}
-                  </dd>
+        {job && <OfferPanel job={job} />}
+
+        {!job ? (
+          <Skeleton className="h-72 w-full" />
+        ) : (
+          <Tabs defaultValue="resumen" className="gap-4">
+            <TabsList className="max-w-full">
+              <TabsTrigger value="resumen" className="px-2 sm:px-4">Resumen</TabsTrigger>
+              <TabsTrigger value="encaje" className="px-2 sm:px-4">Encaje</TabsTrigger>
+              <TabsTrigger value="cv" className="px-2 sm:px-4">Mi CV</TabsTrigger>
+              <TabsTrigger value="chat" className="px-2 sm:px-4">Chat</TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="resumen" className="space-y-4">
+              {tagging && <Working title="Claude está leyendo el aviso" detail="Resumen, etiquetas, requisitos y alertas" />}
+              {tagError && !tagging && (
+                <div className="surface flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
+                  <TriangleAlert className="size-4 shrink-0 text-amber-400" />
+                  <span className="min-w-48 flex-1 break-words">{tagError}</span>
+                  <Button variant="outline" size="sm" onClick={() => tag(false)}><RefreshCw /> Reintentar</Button>
                 </div>
-                <div>
-                  <dt className="text-muted-foreground">Level</dt>
-                  <dd className="capitalize font-medium mt-0.5">
-                    {job?.seniority ?? '—'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">Salary</dt>
-                  <dd className="font-mono font-medium mt-0.5">
-                    {job?.salary_min
-                      ? `$${(job.salary_min / 1000).toFixed(0)}k`
-                      : '—'}
-                    {job?.salary_max
-                      ? ` – $${(job.salary_max / 1000).toFixed(0)}k`
-                      : ''}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">Source</dt>
-                  <dd className="font-medium mt-0.5">{job?.source ?? '—'}</dd>
-                </div>
-                {job?.url && (
-                  <div className="col-span-2 mt-1">
-                    <a
-                      href={job.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-primary hover:underline flex items-center gap-1"
-                    >
-                      View job posting{' '}
-                      <ExternalLink className="size-3" />
-                    </a>
-                  </div>
-                )}
-              </dl>
-            )}
-          </div>
-
-          {/* Score breakdown chart */}
-          {loading ? (
-            <Skeleton className="h-44 w-full" />
-          ) : chartData ? (
-            <div className="bg-card border border-border rounded-lg p-4">
-              <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-3">
-                Score breakdown
-              </p>
-              <ResponsiveContainer width="100%" height={150}>
-                <BarChart
-                  data={chartData}
-                  layout="vertical"
-                  margin={{ left: 0, right: 8 }}
-                >
-                  <XAxis
-                    type="number"
-                    domain={[0, 100]}
-                    tick={{ fontSize: 10, fill: '#555' }}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <YAxis
-                    type="category"
-                    dataKey="key"
-                    tick={{ fontSize: 10, fill: '#777' }}
-                    tickLine={false}
-                    axisLine={false}
-                    width={72}
-                  />
-                  <Tooltip
-                    cursor={{ fill: 'rgba(255,255,255,0.03)' }}
-                    contentStyle={{
-                      background: '#0a0a0a',
-                      border: '1px solid #222',
-                      borderRadius: 4,
-                      fontSize: 11,
-                    }}
-                    formatter={(val) => [`${val}%`, 'Score']}
-                  />
-                  <Bar dataKey="value" radius={[0, 2, 2, 0]}>
-                    {chartData.map((entry, i) => (
-                      <Cell
-                        key={i}
-                        fill={
-                          entry.value >= 75
-                            ? '#10b981'
-                            : entry.value >= 50
-                              ? '#d97706'
-                              : '#ef4444'
-                        }
-                      />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          ) : null}
-
-          {/* Stack */}
-          {!loading && job?.stack && job.stack.length > 0 && (
-            <div className="space-y-1.5">
-              <p className="text-[10px] text-muted-foreground uppercase tracking-wider">
-                Stack
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {job.stack.map((s) => (
-                  <span
-                    key={s}
-                    className="text-[11px] px-2 py-0.5 rounded bg-secondary text-secondary-foreground font-mono"
-                  >
-                    {s}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* ATS keywords */}
-          {!loading && job?.ats_keywords && job.ats_keywords.length > 0 && (
-            <div className="space-y-1.5">
-              <p className="text-[10px] text-muted-foreground uppercase tracking-wider">
-                ATS Keywords
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {job.ats_keywords.map((k) => (
-                  <span
-                    key={k}
-                    className="text-[11px] px-2 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 font-mono"
-                  >
-                    {k}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Skill gaps */}
-          {!loading && job?.skill_gaps && job.skill_gaps.length > 0 && (
-            <div className="space-y-1.5">
-              <p className="text-[10px] text-muted-foreground uppercase tracking-wider">
-                Skill gaps
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {job.skill_gaps.map((k) => (
-                  <span
-                    key={k}
-                    className="text-[11px] px-2 py-0.5 rounded bg-destructive/10 text-destructive border border-destructive/20 font-mono"
-                  >
-                    {k}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Right: CV generation panel */}
-        <div className="md:col-span-2">
-          <div className="bg-card border border-border rounded-lg p-4 space-y-3 sticky top-6">
-            <p className="text-[10px] text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-              <FileText className="size-3.5" />
-              Generate CV
-            </p>
-
-            {cvResult ? (
-              <>
-                <div className="text-xs space-y-1.5">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">ATS score</span>
-                    <ScoreBadge score={cvResult.ats_score} />
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Keyword coverage</span>
-                    <span className="font-mono text-[11px]">
-                      {Math.round(cvResult.keyword_coverage * 100)}%
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Bullets selected</span>
-                    <span className="font-mono text-[11px]">{cvResult.bullets_selected}</span>
-                  </div>
-                  {cvResult.missing_keywords.length > 0 && (
-                    <div className="pt-1">
-                      <p className="text-muted-foreground mb-1">Missing keywords</p>
-                      <div className="flex flex-wrap gap-1">
-                        {cvResult.missing_keywords.map((k) => (
-                          <span
-                            key={k}
-                            className="text-[11px] px-1.5 py-0.5 rounded bg-destructive/10 text-destructive border border-destructive/20 font-mono"
-                          >
-                            {k}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-                <a href={pdfUrl(cvResult.id)} target="_blank" rel="noopener noreferrer">
-                  <Button size="sm" className="w-full">
-                    <Download className="size-3.5" />
-                    Download PDF
-                  </Button>
-                </a>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="w-full"
-                  onClick={handleGenerate}
-                  disabled={generating}
-                >
-                  {generating ? (
-                    <Loader2 className="size-3.5 animate-spin" />
-                  ) : null}
-                  Regenerate
+              )}
+              {context ? <Overview context={context} /> : !tagError && <Skeleton className="h-40 w-full" />}
+              {context?.insights && !tagging && (
+                <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => tag(true)}>
+                  <RefreshCw /> Volver a analizar
                 </Button>
-              </>
-            ) : (
-              <>
-                <p className="text-xs text-muted-foreground">
-                  Generates a tailored CV selecting bullets from your knowledge base, optimized for
-                  this job&apos;s ATS keywords.
-                </p>
-                <Button
-                  size="sm"
-                  className="w-full"
-                  onClick={handleGenerate}
-                  disabled={generating || loading}
-                >
-                  {generating ? (
-                    <>
-                      <Loader2 className="size-3.5 animate-spin" />
-                      Generating...
-                    </>
-                  ) : (
-                    <>
-                      <FileText className="size-3.5" />
-                      Generate CV
-                    </>
-                  )}
-                </Button>
-              </>
-            )}
-          </div>
-        </div>
+              )}
+              <JobInsights job={job} />
+            </TabsContent>
+
+            <TabsContent value="encaje">
+              {context ? <Fit job={job} context={context} /> : <Skeleton className="h-72 w-full" />}
+            </TabsContent>
+
+            <TabsContent value="cv">
+              <CVEditor jobId={jobId}
+                apply={job.apply_email ? 'email' : ['greenhouse', 'lever', 'ashby'].includes(job.source) ? 'apply' : null} />
+            </TabsContent>
+
+            <TabsContent value="chat">
+              <Chat jobId={jobId} className="h-[65vh]" suggestions={[
+                '¿Encajo en esta oferta? Sé honesto',
+                '¿Qué preguntas me harían en la entrevista?',
+                'Escribe un mensaje corto al reclutador',
+              ]} />
+            </TabsContent>
+          </Tabs>
+        )}
       </div>
     </div>
   )

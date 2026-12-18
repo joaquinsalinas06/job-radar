@@ -1,365 +1,263 @@
 'use client'
 
-import { useState, useEffect, useCallback, useRef } from 'react'
-import { useRouter } from 'next/navigation'
-import { listJobs, runPipeline } from '@/lib/api'
-import type { JobListItem, JobListResponse } from '@/lib/types'
+import { startTransition, useState, useEffect, useRef } from 'react'
+import Link from 'next/link'
+import { listJobs } from '@/lib/api'
+import { listCache, previews, startSearch, useSearchRun } from '@/lib/search-store'
+import { Morph } from '@/components/morph'
+import type { JobListItem } from '@/lib/types'
 import { ScoreBadge } from '@/components/score-badge'
-import { Input } from '@/components/ui/input'
+import { EmptyState, PageHeader } from '@/components/page-header'
+import { ActivityPanel } from '@/components/activity-panel'
+import { SearchStage } from '@/components/search-stage'
+import { Picker } from '@/components/picker'
+import { AnalysisBar, RatingChip, salaryText } from '@/components/offer'
 import { Button } from '@/components/ui/button'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Search, Play, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react'
+import {
+  ArrowDownWideNarrow, Banknote, Check, ChevronRight, Gauge, Globe, GraduationCap, House, Loader2, MapPin, Radar, Search,
+  Gift, SearchX, Tag, ThumbsUp, TriangleAlert, Wifi,
+} from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000'
-const PAGE_SIZE = 50
-
-interface ActivityEntry {
-  id: number
-  event: string
-  source?: string
-  message: string
-  time: string
-}
-
-function eventToMessage(data: Record<string, unknown>): string {
-  switch (data.event) {
-    case 'start': return 'Pipeline started'
-    case 'ingester_start': return `Fetching from ${data.source}...`
-    case 'ingester_done': return `${data.source}: ${data.new ?? 0} new, ${data.skipped ?? 0} skipped`
-    case 'ingester_error': return `${data.source} failed: ${data.error}`
-    case 'complete': return 'Pipeline complete'
-    default: return JSON.stringify(data)
-  }
-}
-
-type SortMode = 'date' | 'score'
-
-function Tag({ children }: { children: React.ReactNode }) {
-  return (
-    <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-border bg-card/30 text-xs text-muted-foreground">
-      {children}
-    </span>
-  )
-}
+const PAGE_SIZE = 40
+// Los mismos nombres que config/salary.yaml
+const BENEFITS = ['planilla', 'EPS', 'seguro', 'bono', 'utilidades', 'capacitación', 'línea de carrera', 'remoto', 'híbrido', 'horario flexible', 'días libres extra', 'alimentación', 'convenio de prácticas']
+const REMOTE_LABEL: Record<string, string> = { remote: 'Remoto', hybrid: 'Híbrido', onsite: 'Presencial' }
+const AREAS = [
+  { value: '', label: 'Todas', icon: Globe },
+  { value: 'home', label: 'En Perú', icon: House },
+  { value: 'remote', label: 'Remotas', icon: Wifi },
+]
 
 export default function JobsPage() {
-  const router = useRouter()
-  const [data, setData] = useState<JobListResponse | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [data, setData] = useState(listCache.data)
+  const [loading, setLoading] = useState(!listCache.data)
   const [error, setError] = useState<string | null>(null)
-  const [search, setSearch] = useState('')
-  const [remote, setRemote] = useState('')
-  const [seniority, setSeniority] = useState('')
-  const [minScore, setMinScore] = useState('')
-  const [sort, setSort] = useState<SortMode>('date')
-  const [offset, setOffset] = useState(0)
-  const [running, setRunning] = useState(false)
-  const [activityLog, setActivityLog] = useState<ActivityEntry[]>([])
-  const esRef = useRef<EventSource | null>(null)
+  const [filters, setFilters] = useState(listCache.filters)
+  const { running, step, progress, entries, version, sources, runId, attention } = useSearchRun()
+  const [hiddenRun, setHiddenRun] = useState(0)
+  const scroller = useRef<HTMLDivElement>(null)
+  const sentinel = useRef<HTMLDivElement>(null)
+  const shown = useRef(listCache.data?.jobs.length ?? 0)
 
-  const fetchJobs = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      const res = await listJobs({
+  const { search, area, remote, seniority, minScore, sort, benefit, rating, minSalary, discarded, pages } = filters
+  const [refreshed, setRefreshed] = useState(0)
+  const update = (patch: Partial<typeof filters>) => {
+    scroller.current?.scrollTo({ top: 0, behavior: 'smooth' })
+    startTransition(() => setFilters((f) => ({ ...f, pages: 1, ...patch })))
+  }
+
+  useEffect(() => { listCache.filters = filters }, [filters])
+  useEffect(() => { if (scroller.current) scroller.current.scrollTop = listCache.scroll }, [])
+
+  // Se mantiene la lista anterior mientras llega la nueva: sin parpadeo al filtrar.
+  useEffect(() => {
+    let stale = false
+    const timer = setTimeout(() => {
+      listJobs({
+        q: search || undefined,
+        area: area || undefined,
         remote: remote || undefined,
         seniority: seniority || undefined,
         min_score: minScore ? parseFloat(minScore) : undefined,
         sort,
-        limit: PAGE_SIZE,
-        offset,
+        benefit: benefit || undefined,
+        rating: rating || undefined,
+        min_salary: minSalary || undefined,
+        discarded,
+        limit: PAGE_SIZE * pages,
       })
-      setData(res)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load jobs')
-    } finally {
-      setLoading(false)
-    }
-  }, [remote, seniority, minScore, sort, offset])
-
-  useEffect(() => { fetchJobs() }, [fetchJobs])
-
-  useEffect(() => { setOffset(0) }, [remote, seniority, minScore, sort])
-
-  const startPipeline = () => {
-    if (running) return
-    setRunning(true)
-
-    const es = new EventSource(`${API_URL}/api/pipeline/run-stream`)
-    esRef.current = es
-
-    es.onmessage = (e) => {
-      const raw = JSON.parse(e.data) as Record<string, unknown>
-      const entry: ActivityEntry = {
-        id: Date.now() + Math.random(),
-        event: String(raw.event ?? ''),
-        source: raw.source as string | undefined,
-        message: eventToMessage(raw),
-        time: new Date().toLocaleTimeString(),
-      }
-      setActivityLog((prev) => [entry, ...prev.slice(0, 30)])
-      if (raw.event === 'complete') {
-        es.close()
-        esRef.current = null
-        setRunning(false)
-        fetchJobs()
-      }
-    }
-
-    es.onerror = () => {
-      es.close()
-      esRef.current = null
-      setRunning(false)
-      setActivityLog((prev) => [
-        { id: Date.now(), event: 'error', message: 'Connection lost', time: new Date().toLocaleTimeString() },
-        ...prev,
-      ])
-    }
-  }
-
-  useEffect(() => () => { esRef.current?.close() }, [])
+        .then((res) => {
+          if (stale) return
+          listCache.data = res
+          const growing = res.jobs.length > shown.current && pages > 1
+          shown.current = res.jobs.length
+          const apply = () => { setData(res); setError(null); setLoading(false) }
+          // Al cargar más no se animan: sería capturar cientos de tarjetas y trabar el scroll.
+          if (growing) apply()
+          else startTransition(apply)
+        })
+        .catch((e) => {
+          if (stale) return
+          setError(e instanceof Error ? e.message : 'No se pudieron cargar las ofertas')
+          setLoading(false)
+        })
+    }, search ? 200 : 0)
+    return () => { stale = true; clearTimeout(timer) }
+  }, [search, area, remote, seniority, minScore, sort, benefit, rating, minSalary, discarded, pages, version, refreshed])
 
   const jobs = data?.jobs ?? []
-  const filtered = search
-    ? jobs.filter(
-        (j) =>
-          j.title.toLowerCase().includes(search.toLowerCase()) ||
-          j.company.toLowerCase().includes(search.toLowerCase()),
-      )
-    : jobs
-
   const total = data?.total ?? 0
-  const page = Math.floor(offset / PAGE_SIZE) + 1
-  const totalPages = Math.ceil(total / PAGE_SIZE)
+  const more = jobs.length < total && jobs.length >= PAGE_SIZE * pages
+
+  // Scroll continuo: al acercarse al final llegan las siguientes.
+  useEffect(() => {
+    const target = sentinel.current
+    if (!target || !more) return
+    const observer = new IntersectionObserver(
+      ([entry]) => { if (entry.isIntersecting) setFilters((f) => ({ ...f, pages: f.pages + 1 })) },
+      { root: scroller.current, rootMargin: '600px' },
+    )
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [more, pages])
 
   return (
-    <div className="flex flex-col h-screen">
-      {/* Sticky header */}
-      <div className="sticky top-0 z-40 border-b border-border bg-background/95 backdrop-blur-sm">
-        <div className="px-8 py-4 flex items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-medium text-foreground">Posiciones disponibles</h2>
-            {!loading && data && (
-              <p className="text-sm text-muted-foreground mt-0.5">{data.total} vacantes</p>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 flex-1 max-w-xl">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-              <Input
-                placeholder="Buscar título o empresa..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="pl-8 h-9 text-sm"
-              />
-            </div>
-
-            <select
-              value={remote}
-              onChange={(e) => setRemote(e.target.value)}
-              className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-            >
-              <option value="">All remote</option>
-              <option value="remote">Remote</option>
-              <option value="hybrid">Hybrid</option>
-              <option value="office">Office</option>
-            </select>
-
-            <select
-              value={seniority}
-              onChange={(e) => setSeniority(e.target.value)}
-              className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-            >
-              <option value="">All levels</option>
-              <option value="intern">Intern</option>
-              <option value="junior">Junior</option>
-              <option value="mid">Mid</option>
-              <option value="senior">Senior</option>
-              <option value="lead">Lead</option>
-            </select>
-
-            <select
-              value={minScore}
-              onChange={(e) => setMinScore(e.target.value)}
-              className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-            >
-              <option value="">Min score</option>
-              <option value="0.85">85%+</option>
-              <option value="0.70">70%+</option>
-              <option value="0.50">50%+</option>
-            </select>
-
-            <select
-              value={sort}
-              onChange={(e) => setSort(e.target.value as SortMode)}
-              className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-            >
-              <option value="date">Date</option>
-              <option value="score">Score</option>
-            </select>
-          </div>
-
-          <Button
-            variant="outline"
-            onClick={startPipeline}
-            disabled={running}
-            className="shrink-0"
+    <div className="flex h-full">
+      <div ref={scroller} onScroll={(e) => { listCache.scroll = e.currentTarget.scrollTop }}
+        className="min-w-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="px-3 pt-6 pb-3 sm:px-8">
+          <PageHeader
+            icon={Radar}
+            title="Ofertas"
+            description={data ? `${data.total} ${discarded ? 'descartadas' : 'para ti'}` : 'Cargando…'}
           >
-            {running ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Play className="w-3.5 h-3.5" />
-            )}
-            {running ? 'Running...' : 'Run Pipeline'}
-          </Button>
+            <Button size="lg" onClick={() => startSearch()} disabled={running}>
+              {running ? <Loader2 className="animate-spin" /> : <Radar />}
+              {running ? 'Buscando…' : 'Buscar ofertas'}
+            </Button>
+          </PageHeader>
         </div>
-      </div>
 
-      {/* Content: job list + activity panel */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* Job list */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 border-b border-border bg-background/95 px-3 py-3 sm:px-8">
+          <div role="group" aria-label="Zona" className="surface relative flex p-1">
+            <span aria-hidden className="absolute inset-y-1 left-1 w-24 rounded-md bg-accent sm:w-32 transition-transform duration-300 ease-[var(--ease-out)]"
+              style={{ transform: `translateX(${AREAS.findIndex((a) => a.value === area) * 100}%)` }} />
+            {AREAS.map(({ value, label, icon: Icon }) => (
+              <button key={label} type="button" aria-pressed={area === value} onClick={() => update({ area: value })}
+                className="relative flex w-24 items-center sm:w-32 justify-center gap-1.5 py-1 text-sm text-muted-foreground transition-colors aria-pressed:text-foreground">
+                <Icon className="size-3.5" /> {label}
+                {data && <span className="font-mono text-xs opacity-60">{data.counts[(value || 'all') as keyof typeof data.counts]}</span>}
+              </button>
+            ))}
+          </div>
+          <div className="relative min-w-48 flex-1">
+            <Search className="absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              aria-label="Buscar por título o empresa"
+              placeholder="Buscar por título o empresa"
+              value={search}
+              onChange={(e) => setFilters((f) => ({ ...f, pages: 1, search: e.target.value }))}
+              className="field w-full pl-8"
+            />
+          </div>
+          <Picker label="Modalidad" icon={Globe} value={remote} onChange={(v) => update({ remote: v })}
+            options={[['', 'Toda modalidad'], ['remote', 'Remoto'], ['hybrid', 'Híbrido'], ['onsite', 'Presencial']]} />
+          <Picker label="Nivel" icon={GraduationCap} value={seniority} onChange={(v) => update({ seniority: v })}
+            options={[['', 'Todo nivel'], ['intern', 'Practicante'], ['junior', 'Junior'], ['mid', 'Semi senior'], ['senior', 'Senior'], ['lead', 'Lead']]} />
+          <Picker label="Puntaje mínimo" icon={Gauge} value={minScore} onChange={(v) => update({ minScore: v })}
+            options={[['', 'Cualquier puntaje'], ['0.85', '85 o más'], ['0.70', '70 o más'], ['0.50', '50 o más']]} />
+          <Picker label="Veredicto" icon={ThumbsUp} value={rating} onChange={(v) => update({ rating: v })}
+            options={[['', 'Todo veredicto'], ['buena', 'Buenas'], ['regular', 'Regulares'], ['mala', 'Malas']]} />
+          <Picker label="Beneficio" icon={Gift} value={benefit} onChange={(v) => update({ benefit: v })}
+            options={[['', 'Cualquier beneficio'], ...BENEFITS.map((b): [string, string] => [b, b])]} />
+          <Picker label="Orden" icon={ArrowDownWideNarrow} value={sort} onChange={(v) => update({ sort: v as 'date' | 'score' | 'salary' })}
+            options={[['score', 'Mejor puntaje'], ['salary', 'Mayor sueldo'], ['date', 'Más recientes']]} />
+          {minSalary > 0 && (
+            <button type="button" onClick={() => update({ minSalary: 0 })} className="field flex items-center gap-1.5 border-sage bg-accent" title="Quitar">
+              <Banknote className="size-3.5" /> Desde S/ {minSalary.toLocaleString('en-US')} ✕
+            </button>
+          )}
+          <button type="button" aria-pressed={discarded} onClick={() => update({ discarded: !discarded })}
+            className="field flex items-center gap-1.5 aria-pressed:border-sage aria-pressed:bg-accent">
+            <SearchX className="size-3.5" /> Descartadas
+          </button>
+        </div>
+
+        <div className="px-3 py-5 sm:px-8">
+          {attention && (
+            <p role="alert" className="surface rise flex items-center gap-2 border-amber-500/40 px-4 py-3 text-sm text-amber-400">
+              <TriangleAlert className="size-4 shrink-0" /> {attention} Resuélvelo en esa ventana y la búsqueda sigue sola.
+            </p>
+          )}
+          {runId > 0 && hiddenRun !== runId && (
+            <SearchStage key={runId} sources={sources} step={step} progress={progress} running={running}
+              onClose={() => setHiddenRun(runId)} />
+          )}
+
+          <AnalysisBar onAdvance={() => setRefreshed((n) => n + 1)} />
+
           {error && (
-            <div className="m-4 text-sm text-destructive bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
-              {error}
+            <div className="surface mb-4 flex items-center gap-2 px-4 py-3 text-sm text-destructive-foreground">
+              <TriangleAlert className="size-4 shrink-0" /> {error}
             </div>
           )}
 
-          <div className="divide-y divide-border">
+          <div className="space-y-2.5">
             {loading
-              ? Array.from({ length: 10 }).map((_, i) => (
-                  <div key={i} className="px-6 py-4">
-                    <div className="flex items-start justify-between gap-4 mb-2">
-                      <div className="flex-1 space-y-1.5">
-                        <Skeleton className="h-4 w-48" />
-                        <Skeleton className="h-3 w-28" />
-                      </div>
-                      <Skeleton className="h-6 w-12" />
-                    </div>
-                    <div className="flex gap-1.5 mt-3">
-                      <Skeleton className="h-5 w-16" />
-                      <Skeleton className="h-5 w-12" />
-                    </div>
-                  </div>
-                ))
-              : filtered.length === 0
-                ? (
-                    <div className="flex items-center justify-center py-24 text-sm text-muted-foreground">
-                      No jobs found
-                    </div>
-                  )
-                : filtered.map((job) => (
-                    <JobCard
-                      key={job.id}
-                      job={job}
-                      onClick={() => router.push(`/jobs/${job.id}`)}
-                    />
-                  ))}
+              ? Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-24 w-full rounded-lg" />)
+              : jobs.map((job, i) => (
+                  <Morph key={job.id}>
+                    <JobCard job={job} index={i % PAGE_SIZE} />
+                  </Morph>
+                ))}
           </div>
 
-          {/* Pagination */}
-          {!loading && totalPages > 1 && (
-            <div className="flex items-center justify-between px-6 py-3 border-t border-border">
-              <span className="text-sm text-muted-foreground">
-                Page {page} of {totalPages}
-              </span>
-              <div className="flex gap-1">
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
-                  disabled={offset === 0}
-                >
-                  <ChevronLeft className="size-3.5" />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => setOffset(offset + PAGE_SIZE)}
-                  disabled={offset + PAGE_SIZE >= total}
-                >
-                  <ChevronRight className="size-3.5" />
-                </Button>
-              </div>
-            </div>
+          {!loading && !error && jobs.length === 0 && (
+            <EmptyState icon={SearchX} title="No hay ofertas con esos filtros">
+              {total === 0 && !discarded && !search && !area
+                ? 'Pulsa «Buscar ofertas» y aparecerán aquí a medida que lleguen.'
+                : 'Quita algún filtro o mira las descartadas.'}
+            </EmptyState>
           )}
-        </div>
 
-        {/* Activity panel */}
-        <aside className="w-72 border-l border-border flex flex-col flex-shrink-0 bg-background">
-          <div className="px-6 py-4 border-b border-border flex items-center justify-between">
-            <h3 className="text-base font-medium text-foreground">Activity</h3>
-            {running && (
-              <span className="flex items-center gap-1.5 text-sm text-emerald-400">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                Live
-              </span>
-            )}
+          <div ref={sentinel} className="flex h-14 items-center justify-center text-xs text-muted-foreground">
+            {more ? <Loader2 className="size-4 animate-spin" /> : jobs.length > 6 ? 'Eso es todo' : null}
           </div>
-
-          <ScrollArea className="flex-1">
-            <div className="divide-y divide-border">
-              {activityLog.length === 0 ? (
-                <div className="px-6 py-8 text-sm text-muted-foreground text-center">
-                  Run the pipeline to see activity
-                </div>
-              ) : (
-                activityLog.map((entry) => (
-                  <div key={entry.id} className="px-6 py-3 hover:bg-card/50 transition-colors">
-                    <div className="flex gap-3">
-                      <div className="mt-1.5 flex-shrink-0">
-                        <div
-                          className={cn(
-                            'w-1.5 h-1.5 rounded-full',
-                            entry.event === 'ingester_error' || entry.event === 'error'
-                              ? 'bg-red-500'
-                              : entry.event === 'complete'
-                                ? 'bg-emerald-500'
-                                : 'bg-zinc-500',
-                          )}
-                        />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm text-foreground leading-relaxed">{entry.message}</p>
-                        <p className="text-xs text-muted-foreground mt-0.5">{entry.time}</p>
-                      </div>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </ScrollArea>
-        </aside>
+        </div>
       </div>
+
+      <ActivityPanel entries={entries} running={running} step={step} progress={progress} />
     </div>
   )
 }
 
-function JobCard({ job, onClick }: { job: JobListItem; onClick: () => void }) {
+function JobCard({ job, index }: { job: JobListItem; index: number }) {
+  const matched = job.matched ?? []
+  const missing = job.skill_gaps?.length ?? 0
+  const pay = salaryText(job)
   return (
-    <div
-      onClick={onClick}
-      className="px-6 py-4 cursor-pointer hover:bg-card/50 transition-colors"
+    <Link
+      href={`/jobs/${job.id}`}
+      onClick={() => previews.set(job.id, job)}
+      className="surface surface-hover lazy-card rise group flex items-start gap-3 px-3 py-3.5 sm:items-center sm:gap-4 sm:px-4"
+      style={{ '--i': index } as React.CSSProperties}
     >
-      <div className="flex items-start justify-between gap-4 mb-2">
-        <div className="flex-1 min-w-0">
-          <h3 className="text-base font-medium text-foreground truncate">{job.title}</h3>
-          <p className="text-sm text-muted-foreground mt-0.5">{job.company}</p>
-        </div>
+      <Morph name={`job-${job.id}-score`}>
         <ScoreBadge score={job.match_score} />
-      </div>
-
-      <div className="flex flex-wrap gap-1.5 mt-2">
-        {job.remote_type && <Tag>{job.remote_type}</Tag>}
-        {job.seniority && <Tag>{job.seniority}</Tag>}
-        {job.salary_min && (
-          <Tag>${(job.salary_min / 1000).toFixed(0)}k+</Tag>
+      </Morph>
+      <div className="min-w-0 flex-1">
+        <Morph name={`job-${job.id}-title`}>
+          <h3 className="w-fit max-w-full truncate text-sm font-medium">{job.title}</h3>
+        </Morph>
+        <p className="flex items-center gap-1.5 truncate text-sm text-muted-foreground">
+          <span className="truncate">{job.company}</span>
+          {job.location && <><span aria-hidden>·</span><MapPin className="size-3 shrink-0" /><span className="truncate">{job.location}</span></>}
+        </p>
+        {job.discard_reason && <p className="mt-1 text-xs text-amber-400">{job.discard_reason}</p>}
+        {job.location_note && (
+          <p className="mt-1 flex items-center gap-1 text-xs text-amber-400">
+            <TriangleAlert className="size-3 shrink-0" /> {job.location_note}
+          </p>
         )}
-        <Tag>{job.source}</Tag>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {job.home && <span className="chip border-sage bg-sage/20 text-foreground"><House /> Perú</span>}
+          {job.remote_type && <span className="chip"><Globe /> {REMOTE_LABEL[job.remote_type] ?? job.remote_type}</span>}
+          {job.seniority && <span className="chip"><GraduationCap /> {job.seniority}</span>}
+          <RatingChip rating={job.rating} />
+          {pay && <span className="chip border-sage bg-sage/20 font-medium text-foreground"><Banknote /> {pay}</span>}
+          {job.benefits.slice(0, 3).map((b) => <span key={b} className="chip max-sm:hidden"><Gift /> {b}</span>)}
+          {matched.slice(0, 5).map((tech) => (
+            <span key={tech} className="chip border-sage/40 font-mono text-foreground max-sm:nth-[n+7]:hidden"><Check className="text-emerald-400" /> {tech}</span>
+          ))}
+          {missing > 0 && <span className="chip">te {missing === 1 ? 'falta 1' : `faltan ${missing}`}</span>}
+          {job.category && <span className="chip"><Tag /> {job.category}</span>}
+          {job.tags?.slice(0, 3).map((tag) => <span key={tag} className="chip max-sm:hidden">{tag}</span>)}
+          <span className="chip font-mono opacity-70">{job.source}{job.also_in.length > 0 && ` +${job.also_in.length}`}</span>
+        </div>
       </div>
-    </div>
+      <ChevronRight className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200 max-sm:hidden', 'group-hover:translate-x-1 group-hover:text-foreground')} />
+    </Link>
   )
 }

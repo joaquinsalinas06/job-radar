@@ -1,28 +1,13 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Optional
 
 from apps.api.database import Job
-from services.matching.profile import UserProfile
 from services.matching.keyword import keyword_score
-from services.matching.skill import skill_score, detect_skill_gaps
+from services.matching.location import location_score
+from services.matching.profile import UserProfile
 from services.matching.semantic import semantic_score
-
-WEIGHTS: dict[str, float] = {
-    "semantic": 0.35,
-    "keyword": 0.25,
-    "skill": 0.25,
-    "seniority": 0.10,
-    "preferences": 0.05,
-}
-
-_SENIORITY_LEVELS: dict[str, int] = {
-    "intern": 0,
-    "junior": 1,
-    "mid": 2,
-    "senior": 3,
-    "lead": 4,
-    "staff": 4,
-    "principal": 5,
-}
+from services.matching.skill import detect_skill_gaps, skill_score
+from services.ranking_config import RankingConfig, load_ranking
 
 
 @dataclass
@@ -32,76 +17,101 @@ class MatchResult:
     semantic: float
     keyword: float
     skill: float
+    location: float
     seniority: float
     preferences: float
     skill_gaps: list[str]
+    weights: dict[str, float] = field(default_factory=dict)
+    why: dict[str, str] = field(default_factory=dict)
 
 
-def _seniority_score(job: Job, target: str) -> float:
-    job_level = _SENIORITY_LEVELS.get(job.seniority or "", -1)
-    tgt_level = _SENIORITY_LEVELS.get(target, 2)
-    if job_level == -1:
-        return 0.5  # unknown → neutral
-    diff = abs(job_level - tgt_level)
-    return {0: 1.0, 1: 0.7, 2: 0.4}.get(diff, 0.0)
+def _seniority_score(job: Job, target: str, cfg: Optional[RankingConfig] = None) -> float:
+    cfg = cfg or load_ranking()
+    job_level = cfg.seniority_levels.get(job.seniority or "")
+    if job_level is None:
+        return cfg.unknown_value
+    diff = abs(job_level - cfg.seniority_levels.get(target, job_level))
+    scores = cfg.seniority_distance_scores
+    return scores[diff] if diff < len(scores) else 0.0
 
 
-def _preferences_score(job: Job, profile: UserProfile) -> float:
-    scores = []
+def _preferences_score(job: Job, profile: UserProfile, cfg: Optional[RankingConfig] = None) -> float:
+    cfg = cfg or load_ranking()
 
-    # Remote type match
     if job.remote_type is None:
-        scores.append(0.5)
-    elif profile.target_remote == "any":
-        scores.append(1.0)
-    elif job.remote_type == profile.target_remote:
-        scores.append(1.0)
+        remote = cfg.unknown_value
+    elif profile.target_remote == "any" or job.remote_type == profile.target_remote:
+        remote = 1.0
     elif profile.target_remote == "remote" and job.remote_type == "hybrid":
-        scores.append(0.4)
+        remote = cfg.hybrid_when_remote_wanted
     else:
-        scores.append(0.0)
+        remote = 0.0
 
-    # Salary match
-    if job.salary_min is not None and profile.target_salary_min > 0:
-        ratio = job.salary_min / profile.target_salary_min
-        salary_s = min(1.0, ratio)
-        scores.append(salary_s)
+    if job.salary_monthly is not None and profile.target_salary_min > 0:
+        salary = min(1.0, job.salary_monthly / profile.target_salary_min)
     else:
-        scores.append(0.5)
+        salary = cfg.unknown_value
 
-    return sum(scores) / len(scores)
+    return (remote + salary) / 2
+
+
+def _tempered(ratio: float, evidence: int, cfg: RankingConfig) -> float:
+    """Pull ratios built on little evidence towards "unknown"."""
+    if not evidence:
+        return ratio
+    return (ratio * evidence + cfg.unknown_value * cfg.evidence_prior) / (evidence + cfg.evidence_prior)
 
 
 async def score_job(
     job: Job,
     profile: UserProfile,
     conn,
+    cfg: Optional[RankingConfig] = None,
 ) -> MatchResult:
     assert job.id is not None
+    cfg = cfg or load_ranking()
 
-    sem = await semantic_score(job, profile.embedding or [], conn)
-    kw = keyword_score(job, profile.keywords)
-    sk = skill_score(job, profile.skills)
-    sen = _seniority_score(job, profile.target_seniority)
-    pref = _preferences_score(job, profile)
+    parts = {
+        "semantic": await semantic_score(job, profile.embedding or [], conn, cfg.semantic_floor),
+        "keyword": _tempered(keyword_score(job, profile.keywords), len(job.ats_keywords or []), cfg),
+        "skill": _tempered(skill_score(job, profile.skills), len(job.stack or []), cfg),
+        "location": location_score(job, cfg)[0],
+        "seniority": _seniority_score(job, profile.target_seniority, cfg),
+        "preferences": _preferences_score(job, profile, cfg),
+    }
     gaps = detect_skill_gaps(job, profile.skills)
+    final = max(0.0, min(1.0, sum(cfg.weights[k] * v for k, v in parts.items())))
 
-    final = (
-        WEIGHTS["semantic"] * sem
-        + WEIGHTS["keyword"] * kw
-        + WEIGHTS["skill"] * sk
-        + WEIGHTS["seniority"] * sen
-        + WEIGHTS["preferences"] * pref
-    )
-    final = max(0.0, min(1.0, final))
+    stack = job.stack or []
+    why = {
+        "semantic": "Parecido entre la oferta y tu perfil" if profile.embedding else "Sin embeddings (¿Ollama apagado?)",
+        "keyword": f"{round(keyword_score(job, profile.keywords) * 100)}% de sus {len(job.ats_keywords or [])} keywords están en tu knowledge" if job.ats_keywords else "La oferta no tiene keywords detectadas",
+        "skill": (f"Tienes {len(stack) - len(gaps)} de {len(stack)} tecnologías" + (f"; te faltan: {', '.join(gaps[:5])}" if gaps else "")) if stack else "La oferta no nombra tecnologías",
+        "location": location_score(job, cfg)[1],
+        "seniority": f"Pide {job.seniority or 'nivel no indicado'}; buscas {profile.target_seniority}",
+        "preferences": f"Modalidad {job.remote_type or 'no indicada'}; prefieres {profile.target_remote}",
+    }
 
     return MatchResult(
         job_id=job.id,
         match_score=round(final, 4),
-        semantic=round(sem, 4),
-        keyword=round(kw, 4),
-        skill=round(sk, 4),
-        seniority=round(sen, 4),
-        preferences=round(pref, 4),
         skill_gaps=gaps,
+        weights=dict(cfg.weights),
+        why=why,
+        **{k: round(v, 4) for k, v in parts.items()},
     )
+
+
+def apply_result(job: Job, result: MatchResult) -> None:
+    job.match_score = result.match_score
+    job.semantic_score = result.semantic
+    job.keyword_score = result.keyword
+    job.skill_score = result.skill
+    job.seniority_score = result.seniority
+    job.preferences_score = result.preferences
+    job.score_breakdown = {
+        **{k: getattr(result, k) for k in result.weights},
+        "weights": result.weights,
+        "why": result.why,
+    }
+    job.skill_gaps = result.skill_gaps

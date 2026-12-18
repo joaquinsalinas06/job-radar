@@ -50,9 +50,13 @@ def test_keyword_coverage_zero():
     assert set(result.missing_keywords) == {"swift", "kotlin", "ios"}
 
 
-def test_no_keywords_full_coverage():
-    job = _job(ats_keywords=None)
-    result = analyze_ats(job, _SAMPLE_LATEX)
+def test_no_keywords_means_no_data():
+    result = analyze_ats(_job(ats_keywords=None), _SAMPLE_LATEX)
+    assert result.keyword_coverage is None and result.ats_score is None
+
+
+def test_aliases_count_as_present():
+    result = analyze_ats(_job(["react"]), "", pdf_text="Built UIs with React.js")
     assert result.keyword_coverage == pytest.approx(1.0)
 
 

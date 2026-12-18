@@ -2,7 +2,9 @@ import math
 import pytest
 
 from services.matching.semantic import cosine_similarity
-from services.matching.scorer import WEIGHTS
+from services.ranking_config import load_ranking
+
+WEIGHTS = load_ranking().weights
 
 
 # ── cosine_similarity ──────────────────────────────────────────────────────
@@ -59,7 +61,7 @@ def test_weights_all_positive():
 
 
 def test_weights_keys():
-    assert set(WEIGHTS.keys()) == {"semantic", "keyword", "skill", "seniority", "preferences"}
+    assert set(WEIGHTS.keys()) == {"semantic", "keyword", "skill", "location", "seniority", "preferences"}
 
 
 # ── score bounds ───────────────────────────────────────────────────────────

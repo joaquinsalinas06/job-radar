@@ -25,6 +25,11 @@ async def test_embed_returns_floats():
 
 
 async def test_chat_returns_string():
+    import httpx
+
+    tags = httpx.get("http://localhost:11434/api/tags", timeout=5).json()
+    if not any(m["name"].startswith("llama3.1") for m in tags.get("models", [])):
+        pytest.skip("chat model not pulled")
     if not await _ollama_running():
         pytest.skip("Ollama not running")
     client = OllamaClient()

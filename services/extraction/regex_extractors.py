@@ -1,4 +1,7 @@
 import re
+from functools import lru_cache
+
+from services.normalization.skills import canonical, load_aliases, term_pattern
 
 # ── Seniority ──────────────────────────────────────────────────────────────
 
@@ -11,6 +14,14 @@ _SENIORITY_PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"\b(junior|jr\.?)\b", re.I), "junior"),
     (re.compile(r"\b(intern|internship)\b", re.I), "intern"),
 ]
+
+
+# Only for titles: in a description, "mentor our trainees" says nothing about the role.
+_ENTRY_TITLE = re.compile(r"\b(practicante|trainee|pr[aá]cticas|internship|intern)\b", re.I)
+
+
+def extract_entry_level(title: str) -> str | None:
+    return "intern" if _ENTRY_TITLE.search(title) else None
 
 
 def extract_seniority(text: str) -> str | None:
@@ -37,55 +48,41 @@ def extract_remote_type(text: str) -> str | None:
     return None
 
 
-# ── Salary ─────────────────────────────────────────────────────────────────
-
-_HOURLY_ANNUAL_MULTIPLIER = 2080  # 40h × 52w
-
-_SALARY_PATTERNS: list[tuple[re.Pattern, str]] = [
-    # $120k-$180k or $120K–$180K
-    (
-        re.compile(r"\$(\d{2,3})[kK]\s*[-–—to]+\s*\$?(\d{2,3})[kK]"),
-        "k_range",
-    ),
-    # $120,000-$180,000 or $120000–$180000
-    (
-        re.compile(r"\$(\d{2,3}(?:,\d{3})?)\s*[-–—to]+\s*\$?(\d{2,3}(?:,\d{3})?)(?!\s*/\s*h)"),
-        "full_range",
-    ),
-    # $120k single
-    (re.compile(r"\$(\d{2,3})[kK](?!\s*/\s*h)"), "k_single"),
-    # $120,000 single
-    (re.compile(r"\$(\d{2,3}(?:,\d{3}))(?!\s*/\s*h)"), "full_single"),
-    # $45-$65/hour or $45/hr
-    (re.compile(r"\$(\d{2,3})\s*[-–—to]+\s*\$?(\d{2,3})\s*/\s*h(?:ou?r)?"), "hourly_range"),
-    (re.compile(r"\$(\d{2,3})\s*/\s*h(?:ou?r)?"), "hourly_single"),
-]
 
 
-def _parse_num(s: str) -> int:
-    return int(s.replace(",", ""))
+# ── Tech stack ─────────────────────────────────────────────────────────────
+
+# ponytail: fixed vocabulary, free and instant over thousands of jobs.
+# Aliases (React / React.js) move to config/skill_aliases.yaml; LLM extraction
+# only makes sense once a relevance filter narrows the job list.
+_TECH_VOCAB: tuple[str, ...] = (
+    "python", "java", "kotlin", "scala", "golang", "rust", "ruby", "php", "c#", "c++", ".net",
+    "typescript", "javascript", "react", "react native", "next.js", "nextjs", "angular", "vue",
+    "svelte", "astro", "node.js", "nodejs", "express", "nestjs", "tailwind", "html", "css",
+    "fastapi", "django", "flask", "spring", "spring boot", "rails", "laravel", "flutter", "swift",
+    "postgresql", "mysql", "sqlite", "mongodb", "redis", "elasticsearch", "oracle", "sql", "nosql",
+    "dynamodb", "snowflake", "bigquery", "databricks", "spark", "airflow", "kafka", "rabbitmq",
+    "docker", "kubernetes", "terraform", "ansible", "aws", "gcp", "azure", "linux", "bash",
+    "nginx", "ci/cd", "github actions", "jenkins", "git", "github",
+    "rest api", "graphql", "grpc", "websockets", "microservices", "asyncio",
+    "celery", "sqlalchemy", "sqlmodel", "pydantic", "httpx", "pytest", "alembic", "structlog",
+    "jinja2", "latex", "pdflatex", "ollama", "embeddings", "llm", "machine learning",
+    "pytorch", "tensorflow", "pandas", "numpy", "power bi", "tableau", "excel",
+    "selenium", "playwright", "cypress", "jest", "figma", "jira", "scrum",
+)
+
+@lru_cache
+def _tech_patterns() -> list[tuple[str, re.Pattern]]:
+    spellings = {t: canonical(t) for t in _TECH_VOCAB}
+    for name, variants in load_aliases().items():
+        spellings.update({v: name for v in (name, *variants)})
+    return [(name, term_pattern(spelling)) for spelling, name in spellings.items()]
 
 
-def extract_salary(text: str) -> tuple[int | None, int | None]:
-    for pattern, kind in _SALARY_PATTERNS:
-        m = pattern.search(text)
-        if not m:
-            continue
-        if kind == "k_range":
-            return _parse_num(m.group(1)) * 1000, _parse_num(m.group(2)) * 1000
-        if kind == "full_range":
-            return _parse_num(m.group(1)), _parse_num(m.group(2))
-        if kind == "k_single":
-            v = _parse_num(m.group(1)) * 1000
-            return v, None
-        if kind == "full_single":
-            v = _parse_num(m.group(1))
-            return v, None
-        if kind == "hourly_range":
-            lo = _parse_num(m.group(1)) * _HOURLY_ANNUAL_MULTIPLIER
-            hi = _parse_num(m.group(2)) * _HOURLY_ANNUAL_MULTIPLIER
-            return lo, hi
-        if kind == "hourly_single":
-            v = _parse_num(m.group(1)) * _HOURLY_ANNUAL_MULTIPLIER
-            return v, None
-    return None, None
+def extract_tech(text: str) -> list[str]:
+    """Technologies explicitly mentioned in the text, as canonical lowercase names."""
+    found: dict[str, None] = {}
+    for name, pattern in _tech_patterns():
+        if name not in found and pattern.search(text):
+            found[name] = None
+    return list(found)
