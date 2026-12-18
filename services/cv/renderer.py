@@ -10,12 +10,15 @@ from jinja2 import Environment, FileSystemLoader
 
 from apps.api.config import get_settings
 from apps.api.database import CVGeneration, Job
-from services.cv.parser import CVBullet
+from services.cv.parser import CVBullet, parse_cv
 from services.cv.profile_loader import load_cv_profile
+from services.cv.spelling import apply_spellings
+from services.normalization.skills import canonical, canonical_set
 
 logger = structlog.get_logger(__name__)
 
 _PDFLATEX_TIMEOUT = 30
+_SKILLS_PER_LINE = 9
 
 
 class CVCompilationError(Exception):
@@ -38,81 +41,112 @@ def _make_jinja_env(templates_dir: Path) -> Environment:
     )
 
 
-def _build_context(job: Job, selected_bullets: dict[str, list[CVBullet]]) -> dict:
-    """Build the Jinja2 template context from job + selected bullets."""
+_LATEX_ESCAPES = {
+    "\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#",
+    "_": r"\_", "{": r"\{", "}": r"\}", "~": r"\textasciitilde{}", "^": r"\textasciicircum{}",
+    "→": r"$\rightarrow$",
+}
+
+
+def latex_escape(value: object) -> str:
+    return "".join(_LATEX_ESCAPES.get(c, c) for c in str(value or ""))
+
+
+_HEADINGS = {
+    "en": {"experience": "Experience", "projects": "Projects", "skills": "Skills", "education": "Education", "present": "Present"},
+    "es": {"experience": "Experiencia", "projects": "Proyectos", "skills": "Habilidades", "education": "Educación", "present": "Actualidad"},
+}
+
+
+def _build_context(
+    job: Job,
+    selected_bullets: dict[str, list[CVBullet]],
+    knowledge_dir: Optional[str] = None,
+    spellings: Optional[dict[str, str]] = None,
+    skills: Optional[list[str]] = None,
+) -> dict:
+    """Build the Jinja2 template context. Every fact comes from the knowledge base."""
     profile = load_cv_profile()
+    sections = {s.name: s for s in parse_cv(knowledge_dir or get_settings().knowledge_dir)}
 
-    exp_bullets = selected_bullets.get("experience", [])
-    proj_bullets = selected_bullets.get("projects", [])
-    edu_bullets = selected_bullets.get("education", [])
+    headings = _HEADINGS.get(profile.cv_language, _HEADINGS["en"])
 
-    companies_seen: list[str] = []
-    bullets_by_company: dict[str, list[CVBullet]] = {}
-    for b in exp_bullets:
-        key = b.company or "Unknown"
-        if key not in companies_seen:
-            companies_seen.append(key)
-            bullets_by_company[key] = []
-        bullets_by_company[key].append(b)
+    def entries(name: str) -> list:
+        return sections[name].entries if name in sections else []
 
-    experience_jobs = []
-    for company in companies_seen:
-        bullets = bullets_by_company[company]
-        first = bullets[0]
-        experience_jobs.append({
-            "company": first.company or "Unknown",
-            "role": first.role or "Software Engineer",
-            "start_date": "2022-03",
-            "end_date": "2024-01",
-            "location": profile.remote_pref,
+    def bullets_for(name: str, source: str) -> list[dict]:
+        return [
+            {"content": latex_escape(b.content)}
+            for b in selected_bullets.get(name, [])
+            if b.source == source
+        ]
+
+    def field(meta: dict, key: str) -> str:
+        return latex_escape(meta.get(key))
+
+    # Every employer stays on the CV, even with no selected bullets: no invented gaps.
+    experience_jobs = [
+        {
+            **{k: field(e.metadata, k) for k in ("company", "role", "start_date", "location")},
+            "end_date": field(e.metadata, "end_date") or (headings["present"] if e.metadata.get("start_date") else ""),
+            "bullets": bullets_for("experience", e.source),
+        }
+        for e in entries("experience")
+    ]
+    # Current jobs first, then the most recent.
+    experience_jobs.sort(key=lambda j: (j["end_date"] == headings["present"], j["start_date"]), reverse=True)
+
+    projects = [
+        {
+            "name": field(e.metadata, "name"),
+            "url": e.metadata.get("url"),
+            "url_display": latex_escape(str(e.metadata.get("url") or "").removeprefix("https://")),
             "bullets": bullets,
-        })
+        }
+        for e in entries("projects")
+        if (bullets := bullets_for("projects", e.source))
+    ]
 
-    if not experience_jobs:
-        experience_jobs = [{
-            "company": "Company",
-            "role": "Software Engineer",
-            "start_date": "2022-03",
-            "end_date": "Present",
-            "location": profile.remote_pref,
-            "bullets": [],
-        }]
+    education = [
+        {
+            **{k: field(e.metadata, k) for k in
+               ("degree", "institution", "start_date", "end_date", "location", "gpa", "note")},
+            "bullets": bullets_for("education", e.source),
+        }
+        for e in entries("education")
+    ]
 
-    projects = [{
-        "name": "Job Intelligence Platform",
-        "url": f"https://github.com/{profile.github}/job-intelligence",
-        "url_display": f"github.com/{profile.github}/job-intelligence",
-        "bullets": proj_bullets,
-    }] if proj_bullets else []
+    # A long skill dump pushes the CV to a second page: what the job asks for goes first.
+    wanted = canonical_set([*(getattr(job, "stack", None) or []), *(getattr(job, "ats_keywords", None) or [])])
+    pending = dict(spellings or {})  # use the job's wording once ("React" -> "React.js")
+    rank = {name.lower(): i for i, name in enumerate(skills or [])}
 
-    education = [{
-        "degree": "Bachelor of Science in Computer Science",
-        "institution": "Universidad",
-        "start_date": "2019-08",
-        "end_date": "2023-12",
-        "location": profile.location,
-        "gpa": None,
-        "note": None,
-        "bullets": edu_bullets,
-    }]
+    def shown(items: list[str]) -> list[str]:
+        if skills is not None:  # a chosen list: exactly those, in that order of relevance
+            return sorted((i for i in items if i.lower() in rank), key=lambda i: rank[i.lower()])
+        return sorted(items, key=lambda i: canonical(i) not in wanted)[:_SKILLS_PER_LINE]
 
     skill_groups = [
-        {"label": "Languages", "items": ["Python", "TypeScript", "JavaScript", "SQL"]},
-        {"label": "Frameworks", "items": ["FastAPI", "SQLAlchemy/SQLModel", "Pydantic", "React", "Next.js", "Tailwind CSS"]},
-        {"label": "Databases", "items": ["PostgreSQL", "SQLite", "Redis"]},
-        {"label": "Infrastructure", "items": ["Docker", "GitHub Actions", "AWS (ECS, S3)", "Linux"]},
-        {"label": "Tools", "items": ["Git", "httpx", "pytest", "structlog", "Alembic", "Celery"]},
+        {"label": latex_escape(label or "Skills"), "items": [latex_escape(apply_spellings(i, pending)) for i in chosen]}
+        for e in entries("skills")
+        for label, items in e.groups.items()
+        if (chosen := shown(items))
     ]
 
     return {
-        "job_title": job.title,
-        "job_company": job.company,
-        "name": profile.name,
+        "headings": headings,
+        "job_title": " ".join(job.title.split()),
+        "job_company": " ".join(job.company.split()),
+        "name": latex_escape(profile.name),
         "email": profile.email,
+        "email_display": latex_escape(profile.email),
+        "phone": latex_escape(profile.phone),
         "github": profile.github,
+        "github_display": latex_escape(profile.github),
         "linkedin": profile.linkedin,
-        "location": profile.location,
-        "remote_pref": profile.remote_pref,
+        "linkedin_display": latex_escape(profile.linkedin),
+        "location": latex_escape(profile.location),
+        "remote_pref": latex_escape(profile.remote_pref),
         "experience_jobs": experience_jobs,
         "projects": projects,
         "skill_groups": skill_groups,
@@ -126,6 +160,7 @@ async def _run_pdflatex(tex_path: Path, out_dir: Path) -> tuple[int, bytes, byte
 
     proc = await asyncio.create_subprocess_exec(
         compiler,
+        "-no-shell-escape",
         "-interaction=nonstopmode",
         f"-output-directory={out_dir}",
         str(tex_path),
@@ -145,6 +180,8 @@ async def render_cv(
     job: Job,
     selected_bullets: dict[str, list[CVBullet]],
     output_dir: Optional[str] = None,
+    spellings: Optional[dict[str, str]] = None,
+    skills: Optional[list[str]] = None,
 ) -> CVGeneration:
     settings = get_settings()
     base_dir = Path(__file__).parent.parent.parent
@@ -155,7 +192,7 @@ async def render_cv(
     env = _make_jinja_env(templates_dir)
     template = env.get_template("main.j2")
 
-    context = _build_context(job, selected_bullets)
+    context = _build_context(job, selected_bullets, spellings=spellings, skills=skills)
     latex_source = template.render(**context)
 
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
@@ -196,3 +233,18 @@ async def render_cv(
         latex_source=latex_source,
         selected_bullets=[b.content for bullets in selected_bullets.values() for b in bullets],
     )
+
+
+async def compile_latex(job_id: int, source: str, output_dir: Optional[str] = None) -> str:
+    """Compiles LaTeX you wrote yourself. Returns the PDF path or raises with the first error."""
+    out_dir = Path(output_dir or get_settings().cv_output_dir) / f"job_{job_id}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tex_path = out_dir / f"cv_{job_id}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_%f')}.tex"
+    tex_path.write_text(source, encoding="utf-8")
+    returncode, stdout, _ = await _run_pdflatex(tex_path, out_dir)
+    pdf_path = tex_path.with_suffix(".pdf")
+    if returncode != 0 or not pdf_path.exists():
+        lines = stdout.decode("utf-8", errors="replace").splitlines()
+        first = next((i for i, line in enumerate(lines) if line.startswith("!")), None)
+        raise CVCompilationError(" ".join(lines[first:first + 6]) if first is not None else "pdflatex no generó el PDF")
+    return str(pdf_path)

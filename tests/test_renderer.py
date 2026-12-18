@@ -6,11 +6,11 @@ from jinja2 import Environment, FileSystemLoader
 
 from apps.api.database import Job
 from services.cv.parser import parse_cv, get_all_bullets
-from services.cv.renderer import _build_context, _make_jinja_env
+from services.cv.renderer import _build_context, _make_jinja_env, latex_escape
 from services.cv.selector import select_bullets
 from services.matching.profile import UserProfile
 
-_BASE_TEX = str(Path(__file__).parent.parent / "templates" / "latex" / "base.tex")
+_KNOWLEDGE = str(Path(__file__).parent / "fixtures" / "knowledge")
 _TEMPLATES_DIR = Path(__file__).parent.parent / "templates" / "latex"
 
 
@@ -54,12 +54,12 @@ def test_jinja_env_no_autoescape():
 
 
 def test_build_context_keys():
-    sections = parse_cv(_BASE_TEX)
+    sections = parse_cv(_KNOWLEDGE)
     bullets = get_all_bullets(sections)
     job = _job()
     profile = _profile()
     selected = select_bullets(job, bullets, profile)
-    ctx = _build_context(job, selected)
+    ctx = _build_context(job, selected, _KNOWLEDGE)
     assert "name" in ctx
     assert "experience_jobs" in ctx
     assert "skill_groups" in ctx
@@ -68,7 +68,7 @@ def test_build_context_keys():
 
 
 def test_render_main_template_produces_latex():
-    sections = parse_cv(_BASE_TEX)
+    sections = parse_cv(_KNOWLEDGE)
     bullets = get_all_bullets(sections)
     job = _job()
     profile = _profile()
@@ -76,7 +76,7 @@ def test_render_main_template_produces_latex():
 
     env = _make_jinja_env(_TEMPLATES_DIR)
     template = env.get_template("main.j2")
-    ctx = _build_context(job, selected)
+    ctx = _build_context(job, selected, _KNOWLEDGE)
     output = template.render(**ctx)
 
     assert r"\documentclass" in output
@@ -86,7 +86,7 @@ def test_render_main_template_produces_latex():
 
 
 def test_render_contains_selected_bullets():
-    sections = parse_cv(_BASE_TEX)
+    sections = parse_cv(_KNOWLEDGE)
     all_bullets = get_all_bullets(sections)
     job = _job()
     profile = _profile()
@@ -94,17 +94,17 @@ def test_render_contains_selected_bullets():
 
     env = _make_jinja_env(_TEMPLATES_DIR)
     template = env.get_template("main.j2")
-    ctx = _build_context(job, selected)
+    ctx = _build_context(job, selected, _KNOWLEDGE)
     output = template.render(**ctx)
 
     exp_bullets = selected.get("experience", [])
     for bullet in exp_bullets:
-        assert bullet.content in output
+        assert latex_escape(bullet.content) in output
 
 
 def test_render_no_jinja_artifacts():
     """Ensure no unrendered Jinja tags leak into the output."""
-    sections = parse_cv(_BASE_TEX)
+    sections = parse_cv(_KNOWLEDGE)
     all_bullets = get_all_bullets(sections)
     job = _job()
     profile = _profile()
@@ -112,7 +112,7 @@ def test_render_no_jinja_artifacts():
 
     env = _make_jinja_env(_TEMPLATES_DIR)
     template = env.get_template("main.j2")
-    ctx = _build_context(job, selected)
+    ctx = _build_context(job, selected, _KNOWLEDGE)
     output = template.render(**ctx)
 
     assert "(((" not in output
@@ -123,7 +123,7 @@ def test_render_no_jinja_artifacts():
 
 def test_render_all_bullets_produces_complete_cv():
     """With all bullets selected, output contains all section headers."""
-    sections = parse_cv(_BASE_TEX)
+    sections = parse_cv(_KNOWLEDGE)
     all_bullets = get_all_bullets(sections)
     job = _job()
     profile = _profile()
@@ -131,9 +131,20 @@ def test_render_all_bullets_produces_complete_cv():
 
     env = _make_jinja_env(_TEMPLATES_DIR)
     template = env.get_template("main.j2")
-    ctx = _build_context(job, selected)
+    ctx = _build_context(job, selected, _KNOWLEDGE)
     output = template.render(**ctx)
 
     assert r"\section{Experience}" in output
     assert r"\section{Skills}" in output
     assert r"\section{Education}" in output
+
+
+def test_context_comes_only_from_knowledge():
+    ctx = _build_context(_job(), {}, _KNOWLEDGE)
+    assert [j["company"] for j in ctx["experience_jobs"]] == ["Acme Corp"]
+    assert ctx["education"][0]["institution"] == "Test University"
+    assert [g["label"] for g in ctx["skill_groups"]] == ["Languages", "Databases"]
+
+
+def test_latex_escape():
+    assert latex_escape("40% of C# & a_b") == r"40\% of C\# \& a\_b"

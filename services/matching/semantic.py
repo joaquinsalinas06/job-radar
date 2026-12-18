@@ -24,8 +24,9 @@ async def semantic_score(
     job: Job,
     profile_embedding: list[float],
     conn,
+    floor: float = 0.5,
 ) -> float:
-    if job.id is None:
+    if job.id is None or not profile_embedding:  # Ollama off: score without similarity, don't fail
         return 0.0
 
     job_embedding = get_job_embedding(job.id, conn)
@@ -35,6 +36,6 @@ async def semantic_score(
 
     score = cosine_similarity(job_embedding, profile_embedding)
     # Cosine similarity for embeddings tends to be in [0.5, 1.0] range.
-    # Rescale to [0.0, 1.0]: score_rescaled = (cos - 0.5) / 0.5 clamped to [0, 1]
-    rescaled = max(0.0, min(1.0, (score - 0.5) / 0.5))
+    # Rescale from the floor in config/ranking.yaml to [0, 1]
+    rescaled = max(0.0, min(1.0, (score - floor) / (1.0 - floor)))
     return rescaled

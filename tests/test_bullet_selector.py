@@ -7,7 +7,7 @@ from services.cv.parser import CVBullet, parse_cv, get_all_bullets
 from services.cv.selector import select_bullets
 from services.matching.profile import UserProfile
 
-_BASE_TEX = str(Path(__file__).parent.parent / "templates" / "latex" / "base.tex")
+_KNOWLEDGE = str(Path(__file__).parent / "fixtures" / "knowledge")
 
 
 def _profile(**kwargs) -> UserProfile:
@@ -38,7 +38,7 @@ def _job(**kwargs) -> Job:
 
 
 def test_select_returns_dict_of_lists():
-    sections = parse_cv(_BASE_TEX)
+    sections = parse_cv(_KNOWLEDGE)
     bullets = get_all_bullets(sections)
     job = _job()
     profile = _profile()
@@ -50,7 +50,7 @@ def test_select_returns_dict_of_lists():
 
 
 def test_select_respects_max_bullets():
-    sections = parse_cv(_BASE_TEX)
+    sections = parse_cv(_KNOWLEDGE)
     bullets = get_all_bullets(sections)
     job = _job()
     profile = _profile()
@@ -61,7 +61,7 @@ def test_select_respects_max_bullets():
 
 
 def test_education_never_filtered():
-    sections = parse_cv(_BASE_TEX)
+    sections = parse_cv(_KNOWLEDGE)
     all_bullets = get_all_bullets(sections)
     edu_count = sum(1 for b in all_bullets if b.section == "education")
     job = _job()
@@ -72,7 +72,7 @@ def test_education_never_filtered():
 
 
 def test_selected_is_subset_of_original():
-    sections = parse_cv(_BASE_TEX)
+    sections = parse_cv(_KNOWLEDGE)
     all_bullets = get_all_bullets(sections)
     original_contents = {b.content for b in all_bullets}
     job = _job()
@@ -84,7 +84,7 @@ def test_selected_is_subset_of_original():
 
 
 def test_bullet_text_never_modified():
-    sections = parse_cv(_BASE_TEX)
+    sections = parse_cv(_KNOWLEDGE)
     all_bullets = get_all_bullets(sections)
     original_map = {b.content: b.content for b in all_bullets}
     job = _job()
@@ -96,7 +96,7 @@ def test_bullet_text_never_modified():
 
 
 def test_original_order_preserved_within_section():
-    sections = parse_cv(_BASE_TEX)
+    sections = parse_cv(_KNOWLEDGE)
     all_bullets = get_all_bullets(sections)
     job = _job()
     profile = _profile()
@@ -108,7 +108,7 @@ def test_original_order_preserved_within_section():
 
 def test_relevant_bullets_ranked_higher():
     """A Python/Redis job should select Python/Redis bullets over unrelated ones."""
-    sections = parse_cv(_BASE_TEX)
+    sections = parse_cv(_KNOWLEDGE)
     all_bullets = get_all_bullets(sections)
     job = _job(ats_keywords=["redis", "celery", "async"])
     profile = _profile()

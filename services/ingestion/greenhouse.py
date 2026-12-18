@@ -1,3 +1,5 @@
+import html
+
 import httpx
 import structlog
 
@@ -41,9 +43,11 @@ class GreenhouseIngester(BaseIngester):
                             title=job.get("title", ""),
                             company=company.title(),
                             url=job.get("absolute_url", ""),
-                            description=job.get("content", "") or job.get("metadata", [{}])[0].get("value", "") if job.get("metadata") else "",
+                            # Greenhouse sends the HTML entity-escaped (&lt;p&gt;)
+                            description=html.unescape(job.get("content") or ""),
                             source=self.name,
                             source_id=str(job.get("id", "")),
+                            location=(job.get("location") or {}).get("name"),
                             posted_at=None,
                         )
                     )

@@ -1,0 +1,43 @@
+# Preguntas que Kev responde sobre cada oferta. {context} = tu perfil + memoria.
+# Tipos: noul (sí/no), choice (opciones), score (niveles ordenados).
+description_chars: 2500
+questions:
+  relevant:
+    type: noul
+    instructions: >-
+      Given the CANDIDATE profile, is this JOB POSTING in the candidate's career field
+      and worth applying to? Answer no for unrelated professions (sales, support,
+      logistics, cashier, etc.) unless the profile asks for them.
+  category:
+    type: choice
+    instructions: What kind of role is this job posting?
+    criteria:
+      backend: Server side, APIs, databases
+      frontend: Web or mobile user interfaces
+      fullstack: Both backend and frontend
+      data_ai: Data engineering, analytics, machine learning, AI
+      devops_cloud: Infrastructure, cloud, SRE, security
+      qa_support: Testing, IT support, helpdesk
+      other_tech: Other technology roles
+      non_tech: Not a technology role
+  work_mode:
+    type: choice
+    instructions: Where does the JOB POSTING say the work is done?
+    criteria:
+      remote: Fully remote, work from home
+      hybrid: Some days in an office and some from home
+      onsite: In person at an office or site
+      not_stated: The posting does not say
+  seniority:
+    type: score
+    instructions: What experience level does the posting ask for?
+    criteria: [Intern or trainee, Junior, Mid level, Senior, Lead or principal]
+
+# Autoprueba (página Estado): ofertas de ejemplo y si Kev debería verlas relevantes para ti.
+selftest:
+  - {title: "Desarrollador Backend Python", text: "APIs REST con FastAPI y PostgreSQL.", relevant: true}
+  - {title: "Practicante de desarrollo de software", text: "Programación web con TypeScript y React.", relevant: true}
+  - {title: "Software Engineer", text: "Build and maintain backend services in a product team.", relevant: true}
+  - {title: "Cajero de supermercado", text: "Atención al cliente y manejo de caja.", relevant: false}
+  - {title: "Enfermera de hospitalización", text: "Cuidado de pacientes y administración de medicamentos.", relevant: false}
+  - {title: "Vendedor de campo", text: "Venta puerta a puerta con metas mensuales.", relevant: false}

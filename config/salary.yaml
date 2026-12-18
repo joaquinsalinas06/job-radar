@@ -1,0 +1,13 @@
+# Cómo se comparan sueldos entre ofertas: todo se pasa a soles al mes.
+rates_to_pen:        # cuántos soles vale 1 unidad de cada moneda (actualízalo cuando quieras)
+  PEN: 1.0
+  USD: 3.75
+  EUR: 4.10
+hours_per_month: 160
+# Fuera de este rango (soles al mes) se considera un dato mal leído y se descarta.
+plausible_monthly_pen: [500, 200000]
+
+# Beneficios que Claude puede marcar (los mismos sirven para filtrar). Agrega los tuyos.
+benefits: [planilla, EPS, seguro, bono, utilidades, capacitación, certificaciones, línea de carrera,
+           remoto, híbrido, horario flexible, días libres extra, alimentación, movilidad, equipo de trabajo,
+           acciones, convenio de prácticas]

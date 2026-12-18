@@ -11,7 +11,7 @@ from services.ingestion.base import JobRaw
 
 async def test_remoteok_fetch_filters_by_tag(httpx_mock):
     httpx_mock.add_response(
-        url="https://remoteok.io/api",
+        url="https://remoteok.com/api",
         json=[
             {"legal": "disclaimer"},  # first item always skipped
             {
@@ -44,7 +44,7 @@ async def test_remoteok_fetch_filters_by_tag(httpx_mock):
 
 async def test_remoteok_jobraw_fields(httpx_mock):
     httpx_mock.add_response(
-        url="https://remoteok.io/api",
+        url="https://remoteok.com/api",
         json=[
             {"legal": "info"},
             {
@@ -155,3 +155,13 @@ async def test_lever_skips_404(httpx_mock):
     ingester = LeverIngester(companies=["unknownco"])
     results = await ingester.fetch()
     assert results == []
+
+
+async def test_greenhouse_keeps_content_without_metadata(httpx_mock):
+    from services.ingestion.greenhouse import GreenhouseIngester
+
+    httpx_mock.add_response(json={"jobs": [
+        {"id": 1, "title": "Dev", "absolute_url": "https://x/1", "content": "&lt;p&gt;Python&lt;/p&gt;", "metadata": None}
+    ]})
+    results = await GreenhouseIngester(companies=["acme"]).fetch()
+    assert results[0].description == "<p>Python</p>"

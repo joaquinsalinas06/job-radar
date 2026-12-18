@@ -17,6 +17,8 @@ class CVProfile:
     linkedin: str | None
     location: str
     remote_pref: str
+    phone: str = ""
+    cv_language: str = "en"
 
 
 def load_cv_profile() -> CVProfile:
@@ -33,6 +35,8 @@ def load_cv_profile() -> CVProfile:
             linkedin=meta.get("linkedin"),
             location=meta.get("location", ""),
             remote_pref=meta.get("remote_pref", "Remote"),
+            phone=str(meta.get("phone") or ""),
+            cv_language=str(meta.get("cv_language") or "en"),
         )
     except Exception as exc:
         logger.error("cv_profile_load_failed", path=str(profile_path), error=str(exc))

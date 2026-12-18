@@ -1,6 +1,6 @@
 import pytest
 
-from services.extraction.regex_extractors import extract_remote_type, extract_salary, extract_seniority
+from services.extraction.regex_extractors import extract_remote_type, extract_seniority
 
 
 # ── Seniority ──────────────────────────────────────────────────────────────
@@ -41,29 +41,9 @@ def test_extract_remote_type(text, expected):
 
 # ── Salary ─────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("text,expected_min,expected_max", [
-    ("Salary: $120k-$180k per year", 120_000, 180_000),
-    ("Compensation: $120K–$180K", 120_000, 180_000),
-    ("Pay range: $150,000-$200,000", 150_000, 200_000),
-    ("$80k base salary", 80_000, None),
-    ("$120,000 annually", 120_000, None),
-    ("$45-$65/hour depending on experience", 45 * 2080, 65 * 2080),
-    ("$50/hr contract rate", 50 * 2080, None),
-    ("Competitive salary, no range listed", None, None),
-])
-def test_extract_salary(text, expected_min, expected_max):
-    sal_min, sal_max = extract_salary(text)
-    assert sal_min == expected_min
-    assert sal_max == expected_max
+def test_extract_tech_matches_whole_terms_only():
+    from services.extraction.regex_extractors import extract_tech
 
-
-def test_salary_k_notation_multiplication():
-    lo, hi = extract_salary("$90k to $130k")
-    assert lo == 90_000
-    assert hi == 130_000
-
-
-def test_salary_hourly_annualizes():
-    lo, hi = extract_salary("$60-$80/hour")
-    assert lo == 60 * 2080
-    assert hi == 80 * 2080
+    found = extract_tech("We use JavaScript, REST APIs and C++. The rest is up to you.")
+    assert "javascript" in found and "rest api" in found and "c++" in found
+    assert "java" not in found

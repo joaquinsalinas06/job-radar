@@ -1,5 +1,14 @@
-import type {
+import type { CVKeyword,
+  ApplicationRow,
   ATSResult,
+  BatchPlan,
+  BatchStatus,
+  ChatMessage,
+  ChatThread,
+  CVBulletRow,
+  JobContext,
+  QualityReport,
+  PreviewJob,
   CVGeneration,
   GenerateCVResult,
   Job,
@@ -8,16 +17,26 @@ import type {
   PipelineState,
   SchedulerState,
   SettingsPreferences,
-  SuperPromptResult,
-} from './types'
+  SuperPromptResult, OfferStatus } from './types'
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000'
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000'
+
+/** El mensaje que escribió la API, sin el envoltorio JSON. */
+async function apiError(res: Response): Promise<Error> {
+  const body = await res.text().catch(() => '')
+  try {
+    const detail = JSON.parse(body).detail
+    if (typeof detail === 'string') return new Error(detail)
+  } catch {
+    // no era JSON
+  }
+  return new Error(`API ${res.status}: ${body}`)
+}
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, { ...init, cache: 'no-store' })
   if (!res.ok) {
-    const body = await res.text().catch(() => 'Unknown error')
-    throw new Error(`API ${res.status}: ${body}`)
+    throw await apiError(res)
   }
   return res.json() as Promise<T>
 }
@@ -27,8 +46,15 @@ export interface ListJobsParams {
   remote?: string
   seniority?: string
   sort?: string
+  discarded?: boolean
+  area?: string
+  q?: string
   limit?: number
   offset?: number
+  with_salary?: boolean
+  benefit?: string
+  rating?: string
+  min_salary?: number
 }
 
 export function listJobs(params?: ListJobsParams): Promise<JobListResponse> {
@@ -37,6 +63,13 @@ export function listJobs(params?: ListJobsParams): Promise<JobListResponse> {
   if (params?.remote) q.set('remote', params.remote)
   if (params?.seniority) q.set('seniority', params.seniority)
   if (params?.sort) q.set('sort', params.sort)
+  if (params?.discarded) q.set('discarded', 'true')
+  if (params?.area) q.set('area', params.area)
+  if (params?.q) q.set('q', params.q)
+  if (params?.with_salary) q.set('with_salary', 'true')
+  if (params?.benefit) q.set('benefit', params.benefit)
+  if (params?.rating) q.set('rating', params.rating)
+  if (params?.min_salary) q.set('min_salary', String(params.min_salary))
   if (params?.limit != null) q.set('limit', String(params.limit))
   if (params?.offset != null) q.set('offset', String(params.offset))
   const qs = q.toString()
@@ -53,6 +86,18 @@ export function updateJobStatus(id: number, status: string): Promise<Job> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ status }),
   })
+}
+
+export function getOfferStatus(): Promise<OfferStatus> {
+  return apiFetch<OfferStatus>('/api/offers/status')
+}
+
+export function analyzeOffers(): Promise<{ started: boolean }> {
+  return apiFetch<{ started: boolean }>('/api/offers/analyze', { method: 'POST' })
+}
+
+export function stopOffers(): Promise<{ status: string }> {
+  return apiFetch<{ status: string }>('/api/offers/stop', { method: 'POST' })
 }
 
 export function listCVs(): Promise<CVGeneration[]> {
@@ -75,7 +120,7 @@ export function runPipeline(sources?: string[]): Promise<{ status: string }> {
   return apiFetch<{ status: string }>('/api/pipeline/run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: sources ? JSON.stringify(sources) : '{}',
+    body: sources ? JSON.stringify(sources) : undefined,
   })
 }
 
@@ -178,3 +223,97 @@ export function schedulerPauseJob(job: 'ingestion' | 'embedding'): Promise<Sched
 export function schedulerResumeJob(job: 'ingestion' | 'embedding'): Promise<SchedulerState> {
   return apiFetch<SchedulerState>(`/api/scheduler/resume?job=${job}`, { method: 'POST' })
 }
+
+function send<T>(path: string, method: 'POST' | 'PUT', body?: unknown): Promise<T> {
+  return apiFetch<T>(path, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+}
+
+// Feedback and learning
+export const sendFeedback = (jobId: number, signal: string, comment?: string) =>
+  send<{ status: string }>(`/api/jobs/${jobId}/feedback`, 'POST', { signal, comment: comment || null })
+export const getMemory = () =>
+  apiFetch<{ content: string; history: { id: string; content: string }[] }>('/api/memory')
+export const saveMemory = (content: string) => send<{ status: string }>('/api/memory', 'PUT', { content })
+export const updateMemory = () => send<{ summary: string }>('/api/memory/update', 'POST')
+export const getRanking = () =>
+  apiFetch<{ yaml: string; learned_overrides: Record<string, unknown> }>('/api/ranking')
+export const saveRanking = (yaml: string) => send<{ status: string }>('/api/ranking', 'PUT', { yaml })
+
+// Knowledge files
+export const readKnowledgeFile = (id: string) => apiFetch<{ content: string }>(`/api/settings/file/${id}`)
+export const writeKnowledgeFile = (id: string, content: string) =>
+  send<{ status: string }>(`/api/settings/file/${id}`, 'PUT', { content })
+
+// Batch
+export const planBatch = (command: string) =>
+  send<{ plan: BatchPlan; jobs: PreviewJob[] }>('/api/batch/plan', 'POST', { command })
+export const runBatch = (jobIds: number[], action: string, mode: string) =>
+  send<{ status: string }>('/api/batch/run', 'POST', { job_ids: jobIds, action, mode })
+export const getBatchStatus = () => apiFetch<BatchStatus>('/api/batch/status')
+export const markSent = (id: number) => send<{ status: string }>(`/api/applications/${id}/mark-sent`, 'POST', {})
+export const listApplications = () => apiFetch<ApplicationRow[]>('/api/applications')
+export const sendApplications = (ids: number[]) =>
+  send<{ status: string }>('/api/applications/send', 'POST', { application_ids: ids })
+export const screenshotUrl = (id: number) => `${API_URL}/api/applications/${id}/screenshot`
+
+// Insights
+export const getJobContext = (id: number) => apiFetch<JobContext>(`/api/jobs/${id}/context`)
+export const makeInsights = (id: number, force = false) =>
+  send<JobContext>(`/api/jobs/${id}/insights${force ? '?force=true' : ''}`, 'POST')
+export const openInBrowser = (id: number) => send<{ status: string }>(`/api/jobs/${id}/open`, 'POST')
+
+// CV editor
+export const getCVBullets = (jobId: number) => apiFetch<{ bullets: CVBulletRow[]; skills: string[] }>(`/api/cv/bullets/${jobId}`)
+export const suggestCV = (jobId: number, instructions: string) =>
+  send<{ bullets: { id: number; text: string }[]; notes: string; skills: string[] | null }>(`/api/cv/suggest/${jobId}`, 'POST', { instructions })
+export const customCV = (jobId: number, bullets: { id: number; text: string }[], skills: string[] | null) =>
+  send<GenerateCVResult>(`/api/cv/custom/${jobId}`, 'POST', { bullets, skills })
+
+// Chat
+export const listThreads = (jobId?: number) =>
+  apiFetch<ChatThread[]>(`/api/chat/threads${jobId == null ? '' : `?job_id=${jobId}`}`)
+export const getThread = (id: number) => apiFetch<ChatMessage[]>(`/api/chat/threads/${id}`)
+export const deleteThread = (id: number) => apiFetch<{ status: string }>(`/api/chat/threads/${id}`, { method: 'DELETE' })
+
+export type ChatEvent =
+  | { type: 'thread'; id: number }
+  | { type: 'text'; text: string }
+  | { type: 'error'; error: string }
+  | { type: 'done' }
+
+export async function streamChat(
+  body: { message: string; thread_id?: number | null; job_id?: number | null; web?: boolean },
+  onEvent: (event: ChatEvent) => void,
+): Promise<void> {
+  const res = await fetch(`${API_URL}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok || !res.body) throw await apiError(res)
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) return
+    buffer += value
+    const parts = buffer.split('\n\n')
+    buffer = parts.pop() ?? ''
+    for (const part of parts) {
+      if (part.startsWith('data: ')) onEvent(JSON.parse(part.slice(6)) as ChatEvent)
+    }
+  }
+}
+
+// Quality
+export const getQuality = () => apiFetch<QualityReport>('/api/quality')
+export const runSelftestCase = (key: string) =>
+  send<QualityReport['selftest']>(`/api/quality/selftest?case=${key}`, 'POST')
+
+export const cvKeywords = (jobId: number) => send<{ keywords: CVKeyword[] }>(`/api/cv/keywords/${jobId}`, 'POST', {})
+export const cvLatex = (cvId: number) => apiFetch<{ latex_source: string }>(`/api/cv/${cvId}/latex`)
+export const compileLatex = (jobId: number, latex: string) => send<GenerateCVResult>(`/api/cv/latex/${jobId}`, 'POST', { latex })

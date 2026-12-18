@@ -16,6 +16,11 @@ router = APIRouter(prefix="/api/scheduler", tags=["scheduler"])
 _VALID_JOBS = {"ingestion", "embedding"}
 
 
+def _require_registered(job: str) -> None:
+    if scheduler.get_job(job) is None:
+        raise HTTPException(status_code=409, detail="Scheduler is disabled (SCHEDULER_ENABLED=false)")
+
+
 @router.get("/status")
 async def scheduler_status() -> dict:
     return get_scheduler_state()
@@ -36,6 +41,9 @@ async def run_now(background_tasks: BackgroundTasks, job: str = "ingestion") -> 
 @router.put("/config")
 async def update_config(body: dict) -> dict:
     updated: list[str] = []
+    for name in sorted(_VALID_JOBS):
+        if f"{name}_cron" in body:
+            _require_registered(name)
 
     if "ingestion_cron" in body:
         try:
@@ -68,6 +76,7 @@ async def update_config(body: dict) -> dict:
 async def pause_job(job: str = "ingestion") -> dict:
     if job not in _VALID_JOBS:
         raise HTTPException(status_code=422, detail=f"Invalid job '{job}'")
+    _require_registered(job)
     scheduler.pause_job(job)
     logger.info("scheduler.paused", job=job)
     return {"paused": job, **get_scheduler_state()}
@@ -77,6 +86,7 @@ async def pause_job(job: str = "ingestion") -> dict:
 async def resume_job(job: str = "ingestion") -> dict:
     if job not in _VALID_JOBS:
         raise HTTPException(status_code=422, detail=f"Invalid job '{job}'")
+    _require_registered(job)
     scheduler.resume_job(job)
     logger.info("scheduler.resumed", job=job)
     return {"resumed": job, **get_scheduler_state()}

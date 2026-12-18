@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import {
   getPipelineStatus,
+  getQuality,
   runPipeline,
   runEmbedPipeline,
   getSchedulerStatus,
@@ -10,10 +11,11 @@ import {
   schedulerPauseJob,
   schedulerResumeJob,
 } from '@/lib/api'
-import type { PipelineState, SchedulerState } from '@/lib/types'
+import type { PipelineState, QualityReport, SchedulerState } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Play, RefreshCw, Loader2, Cpu, Clock, Pause, CirclePlay } from 'lucide-react'
+import { Activity, Play, RefreshCw, Loader2, Cpu, Clock, Pause, CirclePlay } from 'lucide-react'
+import { PageHeader } from '@/components/page-header'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 
@@ -23,6 +25,8 @@ const STATUS_COLOR: Record<string, string> = {
   done: 'text-emerald-400',
   error: 'text-destructive',
 }
+
+const STATUS_LABEL: Record<string, string> = { idle: 'En espera', running: 'En marcha', done: 'Terminada', error: 'Con error' }
 
 const STATUS_BG: Record<string, string> = {
   idle: 'bg-muted/30 border border-border',
@@ -78,30 +82,30 @@ function SchedulerJobRow({
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
           <span className="text-sm font-medium">{label}</span>
-          <span className={cn('text-xs font-mono capitalize', STATUS_COLOR[state.status])}>
-            {state.status}
+          <span className={cn('text-xs font-mono ', STATUS_COLOR[state.status])}>
+            {STATUS_LABEL[state.status] ?? state.status}
           </span>
         </div>
         <div className="flex gap-4 mt-0.5 text-xs text-muted-foreground font-mono">
           {state.next_run_time && (
             <span className="flex items-center gap-1">
               <Clock className="size-3" />
-              in {countdown}
+              en {countdown}
             </span>
           )}
-          {state.last_run && <span>last {formatTime(state.last_run)}</span>}
+          {state.last_run && <span>última {formatTime(state.last_run)}</span>}
         </div>
       </div>
       <div className="flex gap-1">
-        <Button size="icon" variant="ghost" onClick={onRunNow} title="Run now">
+        <Button size="icon" variant="ghost" onClick={onRunNow} title="Ejecutar ahora">
           <CirclePlay className="size-3" />
         </Button>
         {isPaused ? (
-          <Button size="icon" variant="ghost" onClick={onResume} title="Resume">
+          <Button size="icon" variant="ghost" onClick={onResume} title="Reanudar">
             <Play className="size-3" />
           </Button>
         ) : (
-          <Button size="icon" variant="ghost" onClick={onPause} title="Pause">
+          <Button size="icon" variant="ghost" onClick={onPause} title="Pausar">
             <Pause className="size-3" />
           </Button>
         )}
@@ -110,9 +114,48 @@ function SchedulerJobRow({
   )
 }
 
+const PERU = ['computrabajo', 'bumeran', 'indeed', 'linkedin', 'linkedin_post', 'getonbrd', 'successfactors', 'informal', 'reddit', 'jooble']
+
+function LastRun({ run, stored }: { run: QualityReport['last_run']; stored: Record<string, number> }) {
+  // Primero lo de Perú; dentro de cada grupo, lo que más tienes guardado.
+  const rank = (name: string) => (PERU.includes(name) ? 1e9 : 0) + (stored[name] ?? 0)
+  const sources = [...(run.sources ?? [])].sort((a, b) => rank(b.source) - rank(a.source))
+  const max = Math.max(1, ...sources.map((s) => s.new + s.skipped))
+  const added = sources.reduce((sum, s) => sum + s.new, 0)
+  return (
+    <section className="surface rise space-y-2 p-4">
+      <h2 className="text-sm font-medium">
+        Última búsqueda · {added} nuevas
+        {run.finished_at && (
+          <span className="ml-2 font-mono text-xs text-muted-foreground">
+            {new Date(run.finished_at).toLocaleString('es-PE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+          </span>
+        )}
+      </h2>
+      <p className="text-xs text-muted-foreground">Primero las fuentes de Perú. Barra: lo que devolvió la última vez (la parte clara es nueva). A la derecha, lo guardado.</p>
+      {sources.map((s, i) => (
+        <div key={s.source} className="grid grid-cols-[7rem_minmax(2rem,1fr)_4.5rem_3.5rem] items-center gap-2 text-xs">
+          <span className="truncate font-mono">{s.source}</span>
+          <span className="flex h-2 overflow-hidden rounded-full bg-border">
+            <span className="grow-x block bg-primary" style={{ width: `${(s.new / max) * 100}%`, '--i': i } as React.CSSProperties} />
+            <span className="grow-x block bg-sage/50" style={{ width: `${(s.skipped / max) * 100}%`, '--i': i } as React.CSSProperties} />
+          </span>
+          <span className={cn('text-right font-mono tabular-nums', s.error && 'text-destructive')} title={s.error ?? undefined}>
+            {s.error ? 'falló' : `${s.new} · ${s.new + s.skipped}`}
+          </span>
+          <span className="text-right font-mono tabular-nums text-foreground">{stored[s.source] ?? 0}</span>
+        </div>
+      ))}
+      {run.warnings?.map((w) => <p key={w} className="text-xs text-amber-400">{w}</p>)}
+    </section>
+  )
+}
+
 export default function PipelinePage() {
   const [pipeline, setPipeline] = useState<PipelineState | null>(null)
   const [scheduler, setScheduler] = useState<SchedulerState | null>(null)
+  const [lastRun, setLastRun] = useState<QualityReport['last_run'] | null>(null)
+  const [stored, setStored] = useState<Record<string, number>>({})
   const [loading, setLoading] = useState(true)
   const [running, setRunning] = useState(false)
   const [embedding, setEmbedding] = useState(false)
@@ -129,6 +172,7 @@ export default function PipelinePage() {
   }, [])
 
   useEffect(() => {
+    getQuality().then((q) => { setLastRun(q.last_run); setStored(q.stored) }).catch((e) => toast.error(e instanceof Error ? e.message : 'Falló'))
     fetchAll().finally(() => setLoading(false))
   }, [fetchAll])
 
@@ -147,10 +191,10 @@ export default function PipelinePage() {
     setRunning(true)
     try {
       const r = await runPipeline()
-      toast.info(r.status === 'already_running' ? 'Pipeline already running' : 'Ingestion started')
+      toast.info(r.status === 'already_running' ? 'Ya hay una búsqueda en marcha' : 'Trayendo ofertas')
       await fetchAll()
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Failed to start pipeline')
+      toast.error(e instanceof Error ? e.message : 'No se pudo iniciar')
     } finally {
       setRunning(false)
     }
@@ -160,9 +204,9 @@ export default function PipelinePage() {
     setEmbedding(true)
     try {
       await runEmbedPipeline()
-      toast.info('Embed pipeline started')
+      toast.info('Puntuando')
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Failed to start embed pipeline')
+      toast.error(e instanceof Error ? e.message : 'No se pudo puntuar')
     } finally {
       setEmbedding(false)
     }
@@ -175,32 +219,34 @@ export default function PipelinePage() {
     try {
       if (action === 'run') {
         await schedulerRunNow(job)
-        toast.info(`${job} job triggered`)
+        toast.info('Tarea lanzada')
       } else if (action === 'pause') {
         const s = await schedulerPauseJob(job)
         setScheduler(s)
-        toast.info(`${job} paused`)
+        toast.info('Tarea pausada')
       } else {
         const s = await schedulerResumeJob(job)
         setScheduler(s)
-        toast.info(`${job} resumed`)
+        toast.info('Tarea reanudada')
       }
       await fetchAll()
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Action failed')
+      toast.error(e instanceof Error ? e.message : 'Falló')
     }
   }
 
   const status = pipeline?.status ?? 'idle'
 
   return (
-    <div className="p-6 space-y-6 max-w-2xl">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-mono font-semibold">Pipeline Monitor</h1>
-        <Button variant="ghost" size="icon" onClick={fetchAll} title="Refresh">
+    <div className="h-full overflow-y-auto">
+    <div className="mx-auto max-w-2xl space-y-6 px-8 py-6">
+      <PageHeader icon={Activity} title="Historial" description="Qué trajo cada fuente la última vez.">
+        <Button variant="ghost" size="icon" onClick={fetchAll} aria-label="Actualizar">
           <RefreshCw className="size-3.5" />
         </Button>
-      </div>
+      </PageHeader>
+
+      {lastRun?.sources && <LastRun run={lastRun} stored={stored} />}
 
       {/* Manual pipeline status */}
       {loading ? (
@@ -209,22 +255,22 @@ export default function PipelinePage() {
         <div className={cn('rounded-lg p-4 space-y-3', STATUS_BG[status])}>
           <div className="flex items-center gap-2">
             {status === 'running' && <Loader2 className="size-4 animate-spin text-amber-400" />}
-            <span className={cn('text-sm font-mono font-semibold capitalize', STATUS_COLOR[status])}>
-              {status}
+            <span className={cn('text-sm font-mono font-semibold', STATUS_COLOR[status])}>
+              {STATUS_LABEL[status] ?? status}
             </span>
-            <span className="text-sm text-muted-foreground">— manual run</span>
+            <span className="text-sm text-muted-foreground">· corrida manual</span>
           </div>
 
           <div className="grid grid-cols-2 gap-x-8 gap-y-1 text-sm">
             {pipeline?.started_at && (
               <>
-                <span className="text-muted-foreground">Started</span>
+                <span className="text-muted-foreground">Inicio</span>
                 <span className="font-mono">{new Date(pipeline.started_at).toLocaleTimeString()}</span>
               </>
             )}
             {pipeline?.finished_at && (
               <>
-                <span className="text-muted-foreground">Finished</span>
+                <span className="text-muted-foreground">Fin</span>
                 <span className="font-mono">{new Date(pipeline.finished_at).toLocaleTimeString()}</span>
               </>
             )}
@@ -233,9 +279,9 @@ export default function PipelinePage() {
           {pipeline?.result && !pipeline.result.error && (
             <div className="grid grid-cols-3 gap-2 pt-1">
               {[
-                { label: 'Inserted', val: pipeline.result.total_inserted },
-                { label: 'Skipped', val: pipeline.result.total_skipped },
-                { label: 'Errors', val: pipeline.result.total_errors },
+                { label: 'Nuevas', val: pipeline.result.total_inserted },
+                { label: 'Repetidas', val: pipeline.result.total_skipped },
+                { label: 'Errores', val: pipeline.result.total_errors },
               ].map(({ label, val }) => (
                 <div key={label} className="bg-background/60 rounded p-2 text-center">
                   <p className="text-base font-mono font-semibold">{val ?? '—'}</p>
@@ -255,16 +301,16 @@ export default function PipelinePage() {
       <div className="flex gap-3">
         <Button onClick={handleRun} disabled={running || pipeline?.status === 'running'} size="sm">
           {running ? (
-            <><Loader2 className="size-3.5 animate-spin" /> Starting...</>
+            <><Loader2 className="size-3.5 animate-spin" /> Iniciando…</>
           ) : (
-            <><Play className="size-3.5" /> Run Ingestion</>
+            <><Play className="size-3.5" /> Solo traer ofertas</>
           )}
         </Button>
         <Button variant="outline" onClick={handleEmbed} disabled={embedding} size="sm">
           {embedding ? (
-            <><Loader2 className="size-3.5 animate-spin" /> Starting...</>
+            <><Loader2 className="size-3.5 animate-spin" /> Iniciando…</>
           ) : (
-            <><Cpu className="size-3.5" /> Run Embeddings</>
+            <><Cpu className="size-3.5" /> Solo puntuar</>
           )}
         </Button>
       </div>
@@ -274,7 +320,7 @@ export default function PipelinePage() {
         <div className="space-y-2">
           <div className="flex items-center gap-2">
             <p className="text-sm font-medium uppercase tracking-wider text-muted-foreground">
-              Scheduled Jobs
+              Tareas programadas
             </p>
             <span
               className={cn(
@@ -284,12 +330,12 @@ export default function PipelinePage() {
                   : 'bg-muted text-muted-foreground',
               )}
             >
-              {scheduler.running ? 'active' : 'stopped'}
+              {scheduler.running ? 'activas' : 'apagadas'}
             </span>
           </div>
-          <div className="bg-card border border-border rounded-lg px-4">
+          <div className="surface px-4">
             <SchedulerJobRow
-              label="Ingestion"
+              label="Búsqueda"
               state={scheduler.ingestion}
               schedulerRunning={scheduler.running}
               onRunNow={() => handleSchedulerAction('run', 'ingestion')}
@@ -297,7 +343,7 @@ export default function PipelinePage() {
               onResume={() => handleSchedulerAction('resume', 'ingestion')}
             />
             <SchedulerJobRow
-              label="Embeddings"
+              label="Puntuación"
               state={scheduler.embedding}
               schedulerRunning={scheduler.running}
               onRunNow={() => handleSchedulerAction('run', 'embedding')}
@@ -308,17 +354,7 @@ export default function PipelinePage() {
         </div>
       )}
 
-      <div className="text-sm text-muted-foreground space-y-1">
-        <p>
-          <span className="text-foreground">Ingestion</span> — scrapes job boards and stores new listings.
-        </p>
-        <p>
-          <span className="text-foreground">Embeddings</span> — generates vectors and computes match scores.
-        </p>
-        {pipeline?.status === 'running' && (
-          <p className="text-amber-400 mt-2">Auto-refreshing every 5 seconds...</p>
-        )}
-      </div>
+    </div>
     </div>
   )
 }

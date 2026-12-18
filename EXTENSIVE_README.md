@@ -1,3 +1,5 @@
+> Documento antiguo, desactualizado. La guía vigente es [README.md](README.md).
+
 # Job Intelligence Platform - Análisis y Guía Extensa del Proyecto
 
 Este documento proporciona un análisis exhaustivo del proyecto **Job Intelligence Platform**. Explica en detalle la arquitectura, el stack tecnológico elegido, los módulos desarrollados y el flujo de la aplicación.

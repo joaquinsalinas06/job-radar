@@ -5,7 +5,7 @@ import pytest
 from services.knowledge.parser import parse_knowledge_base
 
 
-FIXTURE_ROOT = Path(__file__).parent.parent / "knowledge"
+FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "knowledge"
 
 
 def test_parse_returns_entries():

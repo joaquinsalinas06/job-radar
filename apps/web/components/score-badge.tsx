@@ -6,38 +6,27 @@ interface ScoreBadgeProps {
   size?: 'sm' | 'md'
 }
 
+// Anillo: emerald ≥85, amber ≥70, zinc por debajo.
 export function ScoreBadge({ score, className, size = 'sm' }: ScoreBadgeProps) {
-  if (score == null) {
-    return (
-      <span
-        className={cn(
-          'inline-flex items-center rounded font-mono bg-muted text-muted-foreground',
-          size === 'sm' ? 'px-1.5 py-0.5 text-[11px]' : 'px-2 py-1 text-sm',
-          className,
-        )}
-      >
-        —
-      </span>
-    )
-  }
-  const pct = Math.round(score * 100)
-  const color =
-    score >= 0.75
-      ? 'bg-emerald-950/80 text-emerald-400 border border-emerald-800/60'
-      : score >= 0.5
-        ? 'bg-amber-950/80 text-amber-400 border border-amber-800/60'
-        : 'bg-red-950/80 text-red-400 border border-red-900/60'
-
+  const pct = score == null ? null : Math.round(score * 100)
+  const tone = pct == null ? 'text-zinc-500' : pct >= 85 ? 'text-emerald-400' : pct >= 70 ? 'text-amber-400' : 'text-zinc-400'
   return (
     <span
-      className={cn(
-        'inline-flex items-center rounded font-mono tabular-nums',
-        size === 'sm' ? 'px-1.5 py-0.5 text-[11px]' : 'px-2 py-1 text-sm',
-        color,
-        className,
-      )}
+      className={cn('relative inline-flex shrink-0 items-center justify-center', size === 'sm' ? 'size-11' : 'size-20', tone, className)}
+      role="img"
+      aria-label={pct == null ? 'Sin puntaje' : `Puntaje ${pct} de 100`}
     >
-      {pct}%
+      <svg viewBox="0 0 36 36" className="absolute inset-0 -rotate-90">
+        <circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--border)" strokeWidth="2.5" />
+        {pct != null && (
+          <circle
+            cx="18" cy="18" r="15.5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"
+            pathLength={100} strokeDasharray="100" strokeDashoffset={100 - pct}
+            style={{ animation: 'ring-in 700ms var(--ease-out) both' }}
+          />
+        )}
+      </svg>
+      <span className={cn('font-mono tabular-nums', size === 'sm' ? 'text-xs' : 'text-xl')}>{pct ?? '—'}</span>
     </span>
   )
 }

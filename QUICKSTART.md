@@ -1,3 +1,5 @@
+> Documento antiguo, desactualizado. La guía vigente es [README.md](README.md).
+
 # Quickstart Guide
 
 Esta guía rápida te permitirá poner en marcha los componentes esenciales del proyecto **Job Intelligence Platform** para probar y explorar su estructura de forma manual y sin activar los procesos automáticos (cron jobs) todavía.

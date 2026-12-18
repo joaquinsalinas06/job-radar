@@ -1,3 +1,8 @@
+import os
+
+# Tests never read your real data, whatever .env says.
+os.environ["KNOWLEDGE_DIR"] = "./knowledge"
+
 import sqlite_vec
 import pytest
 from sqlalchemy import event, text

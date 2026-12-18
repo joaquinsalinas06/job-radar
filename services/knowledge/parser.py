@@ -43,6 +43,8 @@ def parse_knowledge_base(root: Optional[Path] = None) -> list[KnowledgeEntry]:
     entries: list[KnowledgeEntry] = []
 
     for md_file in sorted(base.rglob("*.md")):
+        if md_file.name == "memoria.md":  # learned preferences, not CV facts
+            continue
         try:
             post = frontmatter.load(str(md_file))
         except Exception:

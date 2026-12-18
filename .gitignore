@@ -48,3 +48,7 @@ Thumbs.db
 graphify-out/
 *.un~
 templates/latex/base.*
+
+# Local data: DB, generated CVs, browser session (cookies!), memory history
+data/
+knowledge/memoria.md

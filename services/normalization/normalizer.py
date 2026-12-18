@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from bs4 import BeautifulSoup
 
 from apps.api.database import Job
-from services.deduplication.deduplicator import compute_hash
+from services.deduplication.deduplicator import compute_hash, dedup_key
 from services.ingestion.base import JobRaw
 
 
@@ -34,6 +34,9 @@ def normalize(raw: JobRaw) -> Job:
         url=url,
         title=title,
         company=company,
+        location=(raw.location or "").strip() or None,
+        apply_email=raw.apply_email,
+        dedup_key=dedup_key(company, title, raw.location),
         description_raw=description_raw,
         description_clean=description_clean,
         posted_at=raw.posted_at,

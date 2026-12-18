@@ -5,6 +5,9 @@ from services.llm.base import AIClient
 def get_ai_client() -> AIClient:
     provider = get_settings().ai_provider
     match provider:
+        case "claude":
+            from services.llm.claude import ClaudeClient
+            return ClaudeClient()
         case "gemini":
             from services.llm.gemini import GeminiClient
             return GeminiClient()
@@ -17,3 +20,10 @@ def get_ai_client() -> AIClient:
         case _:
             from services.llm.ollama import OllamaClient
             return OllamaClient()
+
+
+def get_embed_client() -> AIClient:
+    """Embeddings are always local: free, and the vector table is fixed at 768 dims."""
+    from services.llm.ollama import OllamaClient
+
+    return OllamaClient()

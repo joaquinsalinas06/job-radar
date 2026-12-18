@@ -1,21 +1,55 @@
-greenhouse:
-  companies:
-    - stripe
-    - notion
-    - figma
-    - linear
-    - vercel
+# Qué buscar en las bolsas. Cada fuente se apaga con enabled: false.
+search:
+  terms: [desarrollador, programador, analista programador, full stack, backend, frontend, react,
+          software engineer, practicante sistemas, practicante desarrollo de software, trainee desarrollador, inteligencia artificial, machine learning, mlops, data engineer, analista de IA]
+  location: Peru
+  country: peru
+  hours_old: 720          # solo publicaciones de los últimos 30 días
 
-lever:
-  companies:
-    - netflix
-    - airbnb
-    - reddit
+# Perú y LatAm
+linkedin:
+  enabled: true
+  session: true           # usa la cuenta iniciada en el navegador de la app (false = páginas públicas)
+  pages_per_term: 2       # 25 avisos por página
+  max_details: 150        # avisos nuevos que abre por corrida, despacio para no llamar la atención
+  posts:                  # frases a buscar en publicaciones, o URLs de perfiles/empresas a vigilar
+    - '"estamos buscando" desarrollador Lima'
+    - '"buscamos" practicante desarrollo de software Perú'
+    - 'convocatoria practicantes tecnología Perú'
+    - 'Yape estamos buscando desarrollador'
+indeed: {enabled: true, results_per_term: 60}
+getonbrd: {enabled: true}
+computrabajo: {enabled: true, pages_per_term: 5, max_details: 800}   # solo abre los avisos que no tienes
+successfactors:
+  sites:
+    - {company: Scotiabank, url: "https://jobs.scotiabank.com", keywords: peru}
+    - {company: Globant, url: "https://career-legacy.globant.com", keywords: peru}
+bumeran: {enabled: true, pages_per_term: 3}   # abre una ventana de Chrome minimizada
+workday:
+  sites: []               # [{company, host: x.wd1.myworkdayjobs.com, tenant: x, site: Careers}]
+jooble: {enabled: true}   # necesita JOOBLE_API_KEY en .env
 
+# Remoto / internacional
 remoteok:
   enabled: true
   tags: [python, fastapi, react, typescript, node]
-
 remotive:
   enabled: true
   category: software-dev
+weworkremotely: {enabled: true}
+greenhouse:
+  companies: [stripe, figma, vercel, gitlab, abinbev, bees]
+lever:
+  companies: [palantir, spotify, kavak]
+ashby:
+  companies: [notion, linear, supabase]
+
+# Posts informales "estamos buscando"
+reddit:                   # necesita REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET en .env
+  enabled: true
+  subreddits: [PERU, forhire]
+informal:                 # usa tu suscripción de Claude (WebSearch)
+  enabled: true
+  queries:
+    - 'site:linkedin.com/posts "estamos buscando" desarrollador Lima'
+    - '"buscamos" "practicante" desarrollo de software Perú envía tu CV'

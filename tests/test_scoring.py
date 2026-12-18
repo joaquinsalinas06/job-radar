@@ -3,7 +3,10 @@ import pytest
 from apps.api.database import Job
 from services.matching.profile import UserProfile
 from services.matching.keyword import keyword_score
-from services.matching.scorer import score_job, WEIGHTS, _seniority_score, _preferences_score
+from services.matching.scorer import score_job, _seniority_score, _preferences_score
+from services.ranking_config import load_ranking
+
+WEIGHTS = load_ranking().weights
 
 
 def _profile(**kwargs) -> UserProfile:
@@ -28,7 +31,7 @@ def _job(**kwargs) -> Job:
         company="Acme",
         seniority="mid",
         remote_type="remote",
-        salary_min=90_000,
+        salary_monthly=5_000,
         stack=["Python", "FastAPI", "PostgreSQL"],
         ats_keywords=["python", "fastapi", "backend"],
     )
@@ -91,8 +94,8 @@ def test_seniority_unknown():
 
 
 def test_preferences_remote_match():
-    job = _job(remote_type="remote", salary_min=100_000)
-    profile = _profile(target_remote="remote", target_salary_min=80_000)
+    job = _job(remote_type="remote", salary_monthly=9_000)
+    profile = _profile(target_remote="remote", target_salary_min=4_000)
     score = _preferences_score(job, profile)
     assert score == pytest.approx(1.0)
 
@@ -105,8 +108,8 @@ def test_preferences_remote_mismatch():
 
 
 def test_preferences_hybrid_partial():
-    job = _job(remote_type="hybrid", salary_min=90_000)
-    profile = _profile(target_remote="remote", target_salary_min=80_000)
+    job = _job(remote_type="hybrid", salary_monthly=5_000)
+    profile = _profile(target_remote="remote", target_salary_min=4_000)
     score = _preferences_score(job, profile)
     assert 0.0 < score < 1.0
 

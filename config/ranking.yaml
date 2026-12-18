@@ -1,0 +1,68 @@
+# Todos los números del ranking viven aquí (editable en Settings → Ranking).
+# knowledge/memoria.md puede sobreescribir claves con lo que el sistema aprende de ti.
+
+# Peso de cada componente en el puntaje final. Deben sumar 1.0.
+weights:
+  semantic: 0.25     # parecido entre tu perfil y la oferta (embeddings)
+  keyword: 0.15      # % de keywords de la oferta que aparecen en tu knowledge
+  skill: 0.25        # % de tecnologías de la oferta que tienes en knowledge
+  location: 0.20     # qué tan alcanzable es desde donde vives (ver location_scores)
+  seniority: 0.10    # cercanía entre el nivel pedido y tu target_seniority
+  preferences: 0.05  # modalidad (remoto/híbrido) y sueldo
+
+# Una oferta que nombra 2 tecnologías y tienes las 2 no vale lo mismo que 10 de 10:
+# se mezclan con "no sé" (unknown_value) como si hubiera esta cantidad de datos extra. 0 = sin freno.
+evidence_prior: 3
+
+# Kev: probabilidad mínima de "esto es de mi carrera". Menos que esto → Descartadas.
+relevance_threshold: 0.35
+
+# La lista de ofertas oculta puntajes menores a esto (0 = mostrar todo).
+min_score_to_show: 0.0
+
+# Escala de seniority y cuánto vale estar a 0, 1, 2... niveles de tu objetivo.
+seniority_levels: {intern: 0, junior: 1, mid: 2, senior: 3, lead: 4, staff: 4, principal: 5}
+seniority_distance_scores: [1.0, 0.7, 0.4]
+
+# Valor cuando la oferta no dice el dato (ni premia ni castiga).
+unknown_value: 0.5
+# Cuánto vale "híbrido" si tú quieres remoto.
+hybrid_when_remote_wanted: 0.4
+
+# La similitud coseno casi siempre cae sobre este piso; se reescala desde aquí.
+semantic_floor: 0.5
+
+# Tareas simultáneas por recurso (subirlas calienta más la Mac).
+concurrency: {sources: 6, kev: 2, ollama: 2, claude: 2}
+
+# Cuántas de las mejores ofertas nuevas revisa Claude al final de cada búsqueda (0 = ninguna).
+top_n_for_claude_review: 5
+
+# Cuántas de las mejores ofertas etiqueta Claude a fondo en cada búsqueda
+# (las demás se etiquetan al abrirlas). Más = más cuota de tu suscripción.
+top_n_for_claude_brief: 10
+
+# Modelo de Claude para estas tareas: haiku (rápido, gasta poco), sonnet u opus.
+claude_model: sonnet
+
+# Análisis de sueldo, beneficios y veredicto de TODAS las ofertas, en lotes.
+# La cuenta que paga esa cuota se elige en .env (CLAUDE_BATCH_CONFIG_DIR).
+batch_model: haiku
+batch_size: 6
+
+# Dónde vives o puedes trabajar en persona (deja [] para no filtrar por ubicación).
+# Fuera de aquí: remoto pasa · híbrido o sin dato queda como dudoso · presencial se descarta.
+allowed_locations: [peru, perú, lima, latam, latin america, latinoamerica, latinoamérica, south america, americas, amer, worldwide, anywhere, global]
+# Avisos remotos que nombran estas restricciones quedan como dudosos.
+remote_restrictions: [only, emea, apac, europe, usa, "united states", canada, asia]
+# Fuentes que ya son de tu país (no se les mira la ubicación).
+local_sources: [computrabajo]
+# Tu país y ciudad: lo que esté aquí puntúa más alto.
+home_locations: [peru, perú, lima]
+# Puntaje de ubicación: en tu país · remoto abierto a tu región o al mundo · remoto sin decir desde dónde · dudoso.
+location_scores: {home: 1.0, region: 0.75, remote: 0.45, doubt: 0.1}
+# Cuánto baja el puntaje de una oferta dudosa por ubicación (1.0 = nada).
+doubtful_location_factor: 0.85
+
+# CV: cuánto pesa una keyword que la oferta marca como "deseable" frente a una requerida.
+nice_to_have_weight: 0.5

@@ -1,12 +1,14 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import Link from 'next/link'
 import { listCVs, pdfUrl } from '@/lib/api'
 import type { CVGeneration } from '@/lib/types'
 import { ScoreBadge } from '@/components/score-badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
-import { Download, FileCode } from 'lucide-react'
+import { Download, FileCode, FileText } from 'lucide-react'
+import { EmptyState, PageHeader } from '@/components/page-header'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000'
 
@@ -18,20 +20,14 @@ export default function CVPage() {
   useEffect(() => {
     listCVs()
       .then(setCvs)
-      .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load CVs'))
+      .catch((e) => setError(e instanceof Error ? e.message : 'No se pudieron cargar los CVs'))
       .finally(() => setLoading(false))
   }, [])
 
   return (
-    <div className="p-6 space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-mono font-semibold">CV History</h1>
-        {!loading && (
-          <span className="text-sm text-muted-foreground font-mono">
-            {cvs.length} generated
-          </span>
-        )}
-      </div>
+    <div className="h-full overflow-y-auto">
+    <div className="mx-auto max-w-5xl space-y-5 px-8 py-6">
+      <PageHeader icon={FileText} title="Mis CVs" description={loading ? 'Cargando…' : `${cvs.length} generados`} />
 
       {error && (
         <div className="text-sm text-destructive bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
@@ -46,30 +42,27 @@ export default function CVPage() {
           ))}
         </div>
       ) : cvs.length === 0 ? (
-        <div className="text-center py-20 text-sm text-muted-foreground">
-          No CVs generated yet. Go to a job and click Generate CV.
-        </div>
+        <EmptyState icon={FileText} title="Aún no generaste ningún CV">Abre una oferta, entra a «Mi CV» y pulsa «Crear PDF».</EmptyState>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {cvs.map((cv) => (
+          {cvs.map((cv, i) => (
             <div
               key={cv.id}
-              className="bg-card border border-border rounded-lg p-4 space-y-3"
+              className="surface surface-hover rise p-4 space-y-3"
+              style={{ '--i': i } as React.CSSProperties}
             >
               <div className="flex items-start justify-between gap-2">
-                <div className="text-sm space-y-0.5">
-                  <p className="font-mono font-medium">CV #{cv.id}</p>
-                  <p className="text-muted-foreground">Job #{cv.job_id}</p>
-                </div>
+                <Link href={`/jobs/${cv.job_id}`} className="min-w-0 space-y-0.5 text-sm hover:underline">
+                  <p className="line-clamp-2 font-medium">{cv.title}</p>
+                  <p className="truncate text-muted-foreground">{cv.company}</p>
+                </Link>
                 <ScoreBadge score={cv.ats_score} />
               </div>
               {cv.created_at && (
                 <p className="text-xs text-muted-foreground font-mono">
-                  {new Date(cv.created_at).toLocaleDateString('en-US', {
-                    year: 'numeric',
-                    month: 'short',
-                    day: 'numeric',
-                  })}
+                  {new Date(`${cv.created_at.replace(/Z$/, '')}Z`).toLocaleString('es-PE', {
+                    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+                  })} · {cv.custom ? 'editado por ti' : 'automático'}
                 </p>
               )}
               <div className="flex gap-2">
@@ -102,6 +95,7 @@ export default function CVPage() {
           ))}
         </div>
       )}
+    </div>
     </div>
   )
 }

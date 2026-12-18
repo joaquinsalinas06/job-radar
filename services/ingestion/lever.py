@@ -52,6 +52,7 @@ class LeverIngester(BaseIngester):
                             description=description,
                             source=self.name,
                             source_id=job.get("id", ""),
+                            location=(job.get("categories") or {}).get("location"),
                             posted_at=None,
                         )
                     )
