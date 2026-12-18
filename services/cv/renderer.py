@@ -1,5 +1,6 @@
 import asyncio
 import re
+import shutil
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -154,16 +155,32 @@ def _build_context(
     }
 
 
-async def _run_pdflatex(tex_path: Path, out_dir: Path) -> tuple[int, bytes, bytes]:
+def _sandbox(out_dir: Path) -> list[str]:
+    """LaTeX can \\input any file and print it into the PDF: hide the home folder from it (macOS).
+
+    ponytail: no-op outside macOS; there, run the API in the Docker container.
+    """
+    if not shutil.which("sandbox-exec"):
+        return []
+    profile = (
+        "(version 1)(allow default)(deny network*)"
+        f'(deny file-read-data (subpath "{Path.home().resolve()}"))'
+        f'(allow file-read-data (subpath "{out_dir.resolve()}"))'
+    )
+    return ["sandbox-exec", "-p", profile]
+
+
+async def _run_pdflatex(tex_path: Path) -> tuple[int, bytes, bytes]:
     settings = get_settings()
     compiler = settings.latex_compiler
 
     proc = await asyncio.create_subprocess_exec(
+        *_sandbox(tex_path.parent),
         compiler,
         "-no-shell-escape",
         "-interaction=nonstopmode",
-        f"-output-directory={out_dir}",
-        str(tex_path),
+        tex_path.name,
+        cwd=tex_path.parent,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
@@ -203,7 +220,7 @@ async def render_cv(
     logger.info("renderer.tex_written", job_id=job.id, path=str(tex_path))
 
     # Compile
-    returncode, stdout, stderr = await _run_pdflatex(tex_path, out_dir)
+    returncode, stdout, stderr = await _run_pdflatex(tex_path)
 
     if returncode != 0:
         logger.error(
@@ -214,7 +231,7 @@ async def render_cv(
         )
         # Retry once
         logger.info("renderer.retrying")
-        returncode, stdout, stderr = await _run_pdflatex(tex_path, out_dir)
+        returncode, stdout, stderr = await _run_pdflatex(tex_path)
         if returncode != 0:
             raise CVCompilationError(
                 f"pdflatex failed (exit {returncode}):\n"
@@ -241,7 +258,7 @@ async def compile_latex(job_id: int, source: str, output_dir: Optional[str] = No
     out_dir.mkdir(parents=True, exist_ok=True)
     tex_path = out_dir / f"cv_{job_id}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_%f')}.tex"
     tex_path.write_text(source, encoding="utf-8")
-    returncode, stdout, _ = await _run_pdflatex(tex_path, out_dir)
+    returncode, stdout, _ = await _run_pdflatex(tex_path)
     pdf_path = tex_path.with_suffix(".pdf")
     if returncode != 0 or not pdf_path.exists():
         lines = stdout.decode("utf-8", errors="replace").splitlines()

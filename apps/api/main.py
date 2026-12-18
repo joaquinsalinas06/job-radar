@@ -2,8 +2,9 @@ from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
 import structlog
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from sqlmodel import Session, select, col
 
 from apps.api.config import get_settings
@@ -64,9 +65,25 @@ app.include_router(learning_router)
 app.include_router(batch_router)
 app.include_router(assistant_router)
 
+WEB_ORIGINS = [f"http://localhost:{port}" for port in range(3000, 3004)]
+
+
+@app.middleware("http")
+async def block_foreign_pages(request: Request, call_next):
+    """No auth here, so any website open in the browser could drive the API. CORS only hides the answer."""
+    origin = request.headers.get("origin")
+    foreign = origin not in WEB_ORIGINS if origin else request.headers.get("sec-fetch-site") == "cross-site"
+    if foreign:
+        logger.warning("api.foreign_request_blocked", origin=origin, path=request.url.path)
+        return Response(status_code=403)
+    return await call_next(request)
+
+
+# Stops DNS rebinding: a foreign domain pointed at 127.0.0.1 keeps its own Host header.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver", "test"])
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:3001", "http://localhost:3002", "http://localhost:3003"],
+    allow_origins=WEB_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
