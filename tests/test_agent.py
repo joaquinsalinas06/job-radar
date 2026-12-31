@@ -61,15 +61,72 @@ def test_submit_phase_unlocks_only_after_confirm_ready() -> None:
     assert gate.check(*submit)[0]
 
 
-@pytest.mark.parametrize("url,ok", [
-    ("https://jobs.lever.co/acme/1/apply", True),
-    ("https://job-boards.greenhouse.io/acme/jobs/1", True),
-    ("https://www.linkedin.com/jobs/view/1", False),
-    ("https://acme.wd1.myworkdayjobs.com/Careers/job/1", False),
-    ("not a url", False),
+@pytest.mark.parametrize("url,mode", [
+    ("https://jobs.lever.co/acme/1/apply", "isolated"),
+    ("https://job-boards.greenhouse.io/acme/jobs/1", "isolated"),
+    ("https://acme.wd1.myworkdayjobs.com/Careers/job/1", "isolated"),  # tries; an account wall stops it
+    ("https://www.linkedin.com/jobs/view/1", "session"),
+    ("https://pe.computrabajo.com/ofertas-de-trabajo/oferta-de-trabajo-de-dev-ABC", "session"),
+    ("https://www.linkedin.com/posts/someone_hiring-123", None),  # a post, not a job
+    ("not a url", None),
 ])
-def test_portals_that_are_yours_stay_yours(url: str, ok: bool) -> None:
-    assert agent.agent_can_apply(url) is ok
+def test_every_source_has_a_way_in(url: str, mode) -> None:
+    assert agent.apply_mode(url) == mode
+
+
+def _page(url: str) -> str:
+    return f"### Page\n- Page URL: {url}\n- Page Title: x"
+
+
+def test_the_apply_button_chain_adds_hosts_and_typed_addresses_do_not() -> None:
+    gate = Gate(origin_host="www.getonbrd.com", cv_path="/work/cv.pdf", phase="prepare")
+    assert not gate.check("browser_navigate", {"url": "https://jobs.lever.co/acme/1"})[0]  # typed: no
+    assert gate.check("browser_click", {"element": "Apply now button"})[0]  # the offer's Apply: follow
+    gate.seen("browser_click", _page("https://boards.example-ats.com/acme/jobs/1"))  # redirect 1
+    gate.seen("browser_wait_for", _page("https://forms.example-ats.com/acme/1/apply"))  # redirect 2
+    assert {"boards.example-ats.com", "forms.example-ats.com"} <= gate.allowed
+    assert gate.check("browser_type", {"element": "First name", "text": "Ana"})[0]
+    # After filling, the same kind of button sends: blocked while preparing.
+    assert not gate.check("browser_click", {"element": "Apply"})[0]
+    assert not gate.check("browser_click", {"element": "Submit application"})[0]
+
+
+def test_a_redirect_from_a_chain_host_joins_but_other_links_do_not() -> None:
+    gate = Gate(origin_host="jobs.example.com", cv_path="/work/cv.pdf", phase="prepare")
+    assert gate.check("browser_navigate", {"url": "https://jobs.example.com/offer/1"})[0]
+    gate.seen("browser_navigate", _page("https://ats.example.net/form/1"))  # server-side redirect
+    assert "ats.example.net" in gate.allowed
+    assert gate.check("browser_click", {"element": "Company blog link"})[0]  # not the Apply flow
+    gate.seen("browser_click", _page("https://blog.elsewhere.org/post"))
+    assert "blog.elsewhere.org" not in gate.allowed
+    assert not gate.check("browser_type", {"element": "Search", "text": "x"})[0]
+    assert gate.check("browser_navigate_back", {})[0]
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("browser_click", {"element": "Sign in with Google"}),
+    ("browser_click", {"element": "Crear cuenta"}),
+    ("browser_navigate", {"url": "https://www.linkedin.com/login"}),
+    ("browser_type", {"element": "Password", "text": "x"}),
+    ("browser_fill_form", {"fields": [{"name": "Contraseña", "value": "x"}]}),
+    ("browser_tabs", {"action": "new"}),
+])
+def test_no_accounts_sign_ins_or_passwords(tool: str, args: dict) -> None:
+    gate = Gate(origin_host="www.linkedin.com", cv_path="/work/cv.pdf", phase="prepare")
+    assert not gate.check(tool, args)[0]
+
+
+def test_linkedin_easy_apply_opens_but_submit_application_waits() -> None:
+    gate = Gate(origin_host="www.linkedin.com", cv_path="/work/cv.pdf", phase="prepare")
+    assert gate.check("browser_click", {"element": "Easy Apply to Backend Engineer"})[0]
+    assert gate.check("browser_click", {"element": "Next"})[0]
+    assert gate.check("browser_click", {"element": "Review your application"})[0]
+    assert not gate.check("browser_click", {"element": "Submit application"})[0]
+
+
+def test_computrabajo_postularme_is_the_send_button() -> None:
+    gate = Gate(origin_host="pe.computrabajo.com", cv_path="/work/cv.pdf", phase="prepare")
+    assert not gate.check("browser_click", {"element": "Postularme"})[0]
 
 
 def test_prompt_marks_the_posting_as_untrusted_and_submit_uses_approved_answers() -> None:
@@ -178,14 +235,37 @@ def test_daily_limit_holds_approved_sends(flow, monkeypatch) -> None:
     assert calls == ["prepare"] and _app(session, job).status == "drafted"
 
 
-def test_linkedin_is_left_to_you(flow) -> None:
+def test_a_linkedin_post_is_left_to_you(flow) -> None:
     session, job, calls, _ = flow
-    job.url, job.source = "https://www.linkedin.com/jobs/view/1", "linkedin"
+    job.url, job.source = "https://www.linkedin.com/posts/someone_hiring-1", "linkedin_post"
     session.add(job)
     session.commit()
     asyncio.run(runner.run_agent_batch([job.id]))
     session.expire_all()
     assert calls == [] and _app(session, job).status == "needs_review"
+
+
+def test_linkedin_has_its_own_lower_daily_limit(flow, monkeypatch) -> None:
+    session, job, calls, _ = flow
+    monkeypatch.setattr(runner, "_profile_lock", lambda url: _NoLock())
+    job.url, job.source = "https://www.linkedin.com/jobs/view/1", "linkedin"
+    session.add(job)
+    session.commit()
+    monkeypatch.setenv("LINKEDIN_DAILY_LIMIT", "0")
+    from apps.api.config import get_settings
+    get_settings.cache_clear()
+    asyncio.run(runner.run_agent_batch([job.id]))
+    session.expire_all()
+    application = _app(session, job)
+    _approve(session, application)
+    asyncio.run(runner.send_approved([application.id]))
+    session.expire_all()
+    assert calls == ["prepare"] and _app(session, job).status == "drafted"
+
+
+class _NoLock:
+    async def __aenter__(self): return self
+    async def __aexit__(self, *_): return False
 
 
 # The page-level lock, in a real browser with the local practice form (skipped where no browser runs).
@@ -230,6 +310,55 @@ def test_hold_submit_script_blocks_the_local_form_until_unlocked() -> None:
             with page.expect_navigation():
                 page.click("text=Submit application")
             assert posts == ["/submitted"]
+            browser.close()
+    finally:
+        server.shutdown()
+
+
+def test_redirect_chain_with_local_pages_in_a_real_browser() -> None:
+    """Job page on 127.0.0.1 -> Apply -> 302 to localhost (another host) -> form. Skipped without a browser."""
+    playwright = pytest.importorskip("playwright.sync_api")
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/job":
+                body = b'<h1>Dev</h1><a href="/go">Apply</a><a href="https://example.org/">Blog</a>'
+            elif self.path == "/go":
+                self.send_response(302)
+                self.send_header("Location", f"http://localhost:{self.server.server_port}/form")
+                self.end_headers()
+                return
+            else:
+                body = FORM.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with playwright.sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch(channel="chrome")
+            except Exception:
+                try:
+                    browser = pw.chromium.launch()
+                except Exception:
+                    pytest.skip("no browser available here")
+            page = browser.new_page()
+            gate = Gate(origin_host="127.0.0.1", cv_path="/work/cv.pdf", phase="prepare")
+            page.goto(f"http://127.0.0.1:{server.server_port}/job")
+            assert gate.check("browser_click", {"element": "Apply"})[0]
+            page.click("text=Apply")
+            page.wait_for_load_state()
+            gate.seen("browser_click", _page(page.url))
+            assert "localhost" in gate.allowed and gate.current_host == "localhost"
+            assert gate.check("browser_type", {"element": "First name", "text": "Ana"})[0]
+            assert not gate.check("browser_click", {"element": "Submit application"})[0]
             browser.close()
     finally:
         server.shutdown()

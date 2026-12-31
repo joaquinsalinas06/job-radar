@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     agent_max_turns: int = 80
     agent_concurrency: int = 2  # forms filled at the same time
     apply_daily_limit: int = 20  # submissions per day, whoever approved them
+    linkedin_daily_limit: int = 5  # LinkedIn restricts accounts that apply too fast: low on purpose
+    linkedin_step_seconds: float = 3.0  # pause before each browser step on LinkedIn (plus up to 2 s)
 
     # Database
     database_url: str = "sqlite:///./data/jobs.db"

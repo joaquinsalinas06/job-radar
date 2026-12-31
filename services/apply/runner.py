@@ -197,10 +197,35 @@ async def send_approved(application_ids: list[int]) -> None:
 
 # "Postular con Claude": the agent fills, you approve, the agent submits that exact version.
 
-def sent_today(session: Session) -> int:
+def sent_today(session: Session, domain: str | None = None) -> int:
+    """Submissions since local midnight; with domain, only those whose form was on that site."""
+    from services.apply.agent import session_site
+
     start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
-    return len(session.exec(select(Application.id).where(
-        Application.status == "sent", col(Application.submitted_at) >= start.astimezone(timezone.utc))).all())
+    rows = session.exec(select(Application.form_url).where(
+        Application.status == "sent", col(Application.submitted_at) >= start.astimezone(timezone.utc))).all()
+    return len([u for u in rows if domain is None or session_site(u or "") == domain])
+
+
+_PROFILE_TURN = asyncio.Lock()  # the dedicated profile (your sessions) runs one form at a time
+
+
+def _profile_lock(url: str):
+    """Session portals share your Chrome profile: one at a time, and not while Job Radar reads LinkedIn."""
+    from contextlib import AsyncExitStack, asynccontextmanager
+
+    from services.apply.agent import apply_mode
+    from services.browser.session import _lock
+
+    @asynccontextmanager
+    async def held():
+        async with AsyncExitStack() as stack:
+            if apply_mode(url) == "session":
+                await stack.enter_async_context(_PROFILE_TURN)
+                await stack.enter_async_context(_lock())
+            yield
+
+    return held()
 
 
 def _agent_digest(job_id: int, pdf_path: str, answers: dict[str, str]) -> str:
@@ -225,7 +250,7 @@ async def _agent_prepare(job_id: int, change_note: str | None, report, position:
         url = form_url(job) or job.url
         if not agent.agent_can_apply(url):
             application.status = "needs_review"
-            application.error = "En este portal postulas tú (cuenta propia o Easy Apply): abre el aviso y adjunta el CV"
+            application.error = "Esto no es un aviso con postulación (por ejemplo, un post): abre el enlace y escribe tú"
             _save(session, application)
             return application.id
         try:
@@ -238,7 +263,8 @@ async def _agent_prepare(job_id: int, change_note: str | None, report, position:
             _save(session, application)
             pdf_path = str(Path(cv.pdf_path).resolve())
             workdir = Path(get_settings().data_dir) / "applications" / str(application.id)
-            result = await agent.run_agent(job, url, pdf_path, workdir, "prepare", change_note=change_note)
+            async with _profile_lock(url):
+                result = await agent.run_agent(job, url, pdf_path, workdir, "prepare", change_note=change_note)
             plan = _as_plan(result)
             application.answers = {"filled": result.answers, "unknown": result.needs_you,
                                    "open": result.open_questions, "notes": result.notes}
@@ -253,7 +279,8 @@ async def _agent_prepare(job_id: int, change_note: str | None, report, position:
                 application.answers["notes"] = f"Esperando tu aprobación: «{proposal.code} sí» o apruébala aquí"
             else:
                 application.status = "needs_review"
-                application.error = plan.problem or "Claude no pudo completar el formulario"
+                application.error = (plan.problem or "Claude no pudo completar el formulario") + (
+                    f" (se detuvo en {result.stopped_at})" if result.stopped_at else "")
             application.record_dir = write_record(application.id, job, url, pdf_path, plan)
         except Exception as exc:
             if type(exc).__name__ == "QuotaStop":
@@ -294,20 +321,27 @@ async def _agent_submit(session: Session, application: Application, job: Job) ->
     approved = (proposal.summary or {}).get("all_answers") if proposal else None
     if not approved or proposals.approved_digest(session, application.id) != proposal.digest:
         return
-    if sent_today(session) >= get_settings().apply_daily_limit:
-        application.answers = {**(application.answers or {}), "notes": "Tope diario alcanzado: se envía mañana"}
+    url = application.form_url or form_url(job) or job.url
+    settings = get_settings()
+    from services.apply.agent import session_site
+
+    over_linkedin = session_site(url) == "linkedin.com" and sent_today(session, "linkedin.com") >= settings.linkedin_daily_limit
+    if over_linkedin or sent_today(session) >= settings.apply_daily_limit:
+        which = "de LinkedIn" if over_linkedin else "diario"
+        application.answers = {**(application.answers or {}), "notes": f"Tope {which} alcanzado: apruébala de nuevo mañana"}
         _save(session, application)
         return
     cv = session.get(CVGeneration, application.cv_generation_id)
     pdf_path = str(Path(cv.pdf_path).resolve())
-    url = application.form_url or form_url(job) or job.url
     workdir = Path(get_settings().data_dir) / "applications" / str(application.id)
 
     def matches(answers: dict[str, str]) -> bool:
         return proposals.approved_digest(session, application.id) == _agent_digest(job.id, pdf_path, answers)
 
     try:
-        result = await agent.run_agent(job, url, pdf_path, workdir, "submit", approved=approved, matches_approval=matches)
+        async with _profile_lock(url):
+            result = await agent.run_agent(job, url, pdf_path, workdir, "submit", approved=approved,
+                                           matches_approval=matches)
     except Exception as exc:
         if type(exc).__name__ == "QuotaStop":
             raise
@@ -323,6 +357,7 @@ async def _agent_submit(session: Session, application: Application, job: Job) ->
         session.add(job)
     else:
         application.status = "needs_review"
-        application.error = "No se envió: " + (" · ".join(result.needs_you) or result.notes or "revisa el registro")
+        application.error = "No se envió: " + (" · ".join(result.needs_you) or result.notes or "revisa el registro") + (
+            f" (se detuvo en {result.stopped_at})" if result.stopped_at else "")
     application.record_dir = write_record(application.id, job, url, pdf_path, _as_plan(result), approval)
     _save(session, application)

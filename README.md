@@ -59,9 +59,11 @@ Antes de la primera vez, en tu Mac:
 2. Necesitas Node (para `npx @playwright/mcp`) y Claude Code con tu sesión iniciada.
 3. Prueba con el formulario local, sin postular a nada real: `.venv/bin/python scripts/agent_try.py`.
 
-Qué queda para ti: LinkedIn Easy Apply, Workday y portales con cuenta propia (el agente no entra), crear cuentas, DNI y documentos, captchas, y casillas de términos o declaraciones: si un formulario las exige, la postulación queda en "Necesita tu revisión" con el motivo.
+Funciona con todas las fuentes. Si el botón Apply/Postular de la oferta lleva a otro sitio, y ese a otro, el agente lo sigue hasta el formulario. En LinkedIn (Easy Apply), Computrabajo, Bumeran, Indeed y Get on Board usa tu sesión: el navegador dedicado donde iniciaste sesión una vez con `scripts/browser_login.py` (agrega las URLs de inicio de sesión que quieras como argumentos). Esos van de a uno, porque comparten tu perfil de Chrome. En LinkedIn va además más lento y con un tope diario propio, porque LinkedIn restringe cuentas que postulan rápido.
 
-Los candados están en el código, no en el prompt: el agente no puede hacer clic en enviar, presionar Enter, ejecutar código en la página, salir del sitio del formulario ni subir otro archivo que el CV; además, un script en cada página retiene cualquier envío hasta que Job Radar comprueba que las respuestas coinciden con tu aprobación. Tope diario y paralelo en `.env`:
+Qué queda para ti: crear cuentas, iniciar sesión (si la sesión venció, vuelve a correr `browser_login.py`), DNI y documentos, captchas, y casillas de términos o declaraciones. Si un sitio pide algo de eso, la postulación queda en "Necesita tu revisión" con el motivo y la URL donde se detuvo.
+
+Los candados están en el código, no en el prompt: el agente no puede hacer clic en enviar, presionar Enter, ejecutar código en la página, escribir contraseñas, pulsar "iniciar sesión" o "crear cuenta", ni subir otro archivo que el CV. Solo puede moverse por la cadena de sitios a la que llega desde el botón Apply de la oferta (o por redirección); escribir otra dirección o seguir otro enlace no le da permiso de actuar ahí. Además, un script en cada página retiene cualquier envío hasta que Job Radar comprueba que las respuestas coinciden con tu aprobación. Topes y paralelo en `.env`:
 
 | Variable | Para qué |
 |---|---|
@@ -70,6 +72,8 @@ Los candados están en el código, no en el prompt: el agente no puede hacer cli
 | `AGENT_HEADLESS` | `true` para no ver el navegador |
 | `AGENT_CONCURRENCY` | formularios a la vez (2) |
 | `APPLY_DAILY_LIMIT` | envíos por día (20) |
+| `LINKEDIN_DAILY_LIMIT` | envíos por día en LinkedIn (5) |
+| `LINKEDIN_STEP_SECONDS` | pausa antes de cada paso en LinkedIn (3, más hasta 2 al azar) |
 
 WhatsApp (Hayloft) todavía no está conectado: el canal es enchufable (`services/apply/approval.py`, dos métodos: enviar y leer respuestas) y se agrega cuando haya una forma real de mandarle mensajes.
 
