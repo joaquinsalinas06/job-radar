@@ -204,15 +204,15 @@ async def run_agent(job, url: str, pdf_path: str, workdir: Path, phase: str,
                        "--output-dir", str(workdir)]
     if settings.agent_headless:
         playwright_args.append("--headless")
+    mcp_servers: dict = {"playwright": {"type": "stdio", "command": "npx", "args": playwright_args}}
+    if phase == "submit":  # preparing never even sees the tool that leads to sending
+        mcp_servers["jobradar"] = create_sdk_mcp_server("jobradar", tools=[confirm_ready])
     options = ClaudeAgentOptions(
         cwd=str(workdir),  # Playwright MCP only reads files under here: the CV copy
         tools=[],
-        mcp_servers={
-            "playwright": {"type": "stdio", "command": "npx", "args": playwright_args},
-            "jobradar": create_sdk_mcp_server("jobradar", tools=[confirm_ready]),
-        },
+        mcp_servers=mcp_servers,
         strict_mcp_config=True,
-        allowed_tools=["mcp__playwright", "mcp__jobradar__confirm_ready"],
+        allowed_tools=["mcp__playwright"] + (["mcp__jobradar__confirm_ready"] if phase == "submit" else []),
         permission_mode="dontAsk",
         hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pre_tool])]},
         max_turns=settings.agent_max_turns,
