@@ -88,3 +88,54 @@ def test_tick_in_the_app_approves_the_pending_version(setup) -> None:
     assert not channel.outbox.exists()  # review mode: no message
     assert proposals.approve_from_web(session, application.id).answered_via == "web"
     assert proposals.approved_digest(session, application.id) == "d1"
+
+
+async def test_submit_asks_first_and_sends_only_the_approved_version(session: Session, tmp_path, monkeypatch) -> None:
+    """End to end through the runner, with a fake form: nothing is submitted until the coded yes."""
+    from apps.api.config import get_settings
+    from apps.api.database import CVGeneration
+    from services.apply import runner
+    from services.apply.forms import FormPlan
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    pdf = tmp_path / "cv.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    job = Job(hash="h2", title="Backend", company="Acme", url="https://jobs.lever.co/acme/1", source="lever")
+    session.add(job)
+    session.commit()
+    cv = CVGeneration(job_id=job.id, pdf_path=str(pdf))
+    session.add(cv)
+    session.commit()
+    application = Application(job_id=job.id, mode="auto", cv_generation_id=cv.id)
+    session.add(application)
+    session.commit()
+    clicks = []
+
+    async def fake_fill(page, job, pdf_path, send, may_send=None):
+        plan = FormPlan(filled={"Name": "Ana"}, resume_attached=True)
+        if send and may_send and may_send(plan):
+            clicks.append(job.id)
+            plan.sent = True
+        return plan
+
+    class Page:
+        async def close(self): pass
+
+    class Context:
+        async def new_page(self): return Page()
+
+    monkeypatch.setattr(runner, "fill_form", fake_fill)
+    try:
+        await runner._submit(session, application, job, Context(), send=True)
+        assert clicks == [] and application.status == "drafted"
+        proposal = proposals.latest(session, application.id)
+        outbox = (tmp_path / "approvals" / "outbox.jsonl").read_text()
+        assert proposal.status == "pending" and proposal.code in outbox
+
+        proposals.apply_reply(session, _reply(f"{proposal.code} sí"), "me")
+        await runner._submit(session, application, job, Context(), send=True)
+        assert clicks == [job.id] and application.status == "sent"
+        assert (tmp_path / "applications" / str(application.id) / "cv.pdf").exists()
+    finally:
+        get_settings.cache_clear()

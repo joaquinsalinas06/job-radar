@@ -71,15 +71,17 @@ async def _submit(session: Session, application: Application, job: Job, context,
     send = send and not get_settings().apply_dry_run
     cv = session.get(CVGeneration, application.cv_generation_id)
     pdf_path = str(Path(cv.pdf_path).resolve())
-    cv_sha = file_sha256(pdf_path)
-    url = form_url(job)
+
+    def digest_of(plan: FormPlan) -> str:
+        return fingerprint(job.id, file_sha256(pdf_path), plan.filled)
 
     def may_send(plan: FormPlan) -> bool:
-        return proposals.approved_digest(session, application.id) == fingerprint(job.id, cv_sha, plan.filled)
+        return proposals.approved_digest(session, application.id) == digest_of(plan)
 
     page = await context.new_page()
     try:
         plan = await fill_form(page, job, pdf_path, send=send, may_send=may_send)
+        url = form_url(job)
         application.form_url = url
         application.answers = {"filled": plan.filled, "unknown": plan.unknown}
         application.screenshot_path = plan.screenshot
@@ -96,7 +98,7 @@ async def _submit(session: Session, application: Application, job: Job, context,
             application.status = "needs_review"
         else:
             application.status = "drafted"
-            digest = fingerprint(job.id, cv_sha, plan.filled)
+            digest = digest_of(plan)
             if proposals.approved_digest(session, application.id) != digest:
                 proposal = proposals.propose(session, application, _summary(job, url, pdf_path, plan), digest,
                                              notify=application.mode == "auto")

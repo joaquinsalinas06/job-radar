@@ -100,7 +100,7 @@ async def test_dry_run_never_sends(monkeypatch):
 
     seen = {}
 
-    async def fake_fill(page, job, pdf_path, send):
+    async def fake_fill(page, job, pdf_path, send, may_send=None):
         seen["send"] = send
         raise RuntimeError("stop here")
 
