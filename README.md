@@ -49,6 +49,30 @@ Nada se envía sin tu sí. Cuando un formulario queda completo, Job Radar crea u
 
 Con el canal de prueba (`file`), las propuestas se escriben en `data/approvals/outbox.jsonl` y respondes con `python scripts/approvals.py reply "A123 sí"`; `python scripts/approvals.py poll` lee las respuestas y envía lo aprobado.
 
+## Postular con Claude (el botón)
+
+En **Postular**, interpreta tu pedido, marca las ofertas y pulsa **Postular con Claude**. Para cada oferta, un agente de Claude (tu suscripción, con su propio navegador vía Playwright MCP) abre el formulario, lo lee y lo llena con tu *mini yo*: elige opciones en selects, radios y casillas, sube el CV adaptado y redacta las preguntas abiertas. No envía nada: cada formulario completo aparece en **Esperan tu sí** con todas sus respuestas, y también te llega por el canal con su código. **Aprobar y enviar** (o responder `A123 sí`) hace que el agente vuelva a llenar exactamente esa versión, la confirme contra tu aprobación y recién ahí envíe. Si respondes `A123` y un cambio, el próximo **Postular con Claude** sobre esa oferta lo rehace con tu cambio.
+
+Antes de la primera vez, en tu Mac:
+
+1. Copia `knowledge/mini-yo/` a `data/mini-yo/` y llénalo con tus datos, tus respuestas largas y tus reglas. Sin eso el botón no arranca.
+2. Necesitas Node (para `npx @playwright/mcp`) y Claude Code con tu sesión iniciada.
+3. Prueba con el formulario local, sin postular a nada real: `.venv/bin/python scripts/agent_try.py`.
+
+Qué queda para ti: LinkedIn Easy Apply, Workday y portales con cuenta propia (el agente no entra), crear cuentas, DNI y documentos, captchas, y casillas de términos o declaraciones: si un formulario las exige, la postulación queda en "Necesita tu revisión" con el motivo.
+
+Los candados están en el código, no en el prompt: el agente no puede hacer clic en enviar, presionar Enter, ejecutar código en la página, salir del sitio del formulario ni subir otro archivo que el CV; además, un script en cada página retiene cualquier envío hasta que Job Radar comprueba que las respuestas coinciden con tu aprobación. Tope diario y paralelo en `.env`:
+
+| Variable | Para qué |
+|---|---|
+| `MINI_YO_DIR` | carpeta de tu mini yo (`./data/mini-yo`) |
+| `AGENT_MODEL` | modelo que llena (`sonnet`) |
+| `AGENT_HEADLESS` | `true` para no ver el navegador |
+| `AGENT_CONCURRENCY` | formularios a la vez (2) |
+| `APPLY_DAILY_LIMIT` | envíos por día (20) |
+
+WhatsApp (Hayloft) todavía no está conectado: el canal es enchufable (`services/apply/approval.py`, dos métodos: enviar y leer respuestas) y se agrega cuando haya una forma real de mandarle mensajes.
+
 ## Límites
 
 - El llenado automático de formularios cubre Greenhouse, Lever y Ashby. LinkedIn Easy Apply y Workday se abren con tu sesión y los envías tú.

@@ -103,6 +103,19 @@ def approve_from_web(session: Session, application_id: int) -> Proposal | None:
     return proposal
 
 
+def answer_in_app(session: Session, proposal_id: int, approve: bool) -> Proposal | None:
+    """Approve or reject one specific proposal from the app. Only the current, unexpired one counts."""
+    proposal = session.get(Proposal, proposal_id)
+    if (proposal is None or proposal.status != "pending" or _now() > _aware(proposal.expires_at)
+            or latest(session, proposal.application_id).id != proposal.id):
+        return None
+    proposal.status = "approved" if approve else "rejected"
+    proposal.answered_via, proposal.answered_at = "web", _now()
+    session.add(proposal)
+    session.commit()
+    return proposal
+
+
 def latest(session: Session, application_id: int) -> Proposal | None:
     return session.exec(select(Proposal).where(Proposal.application_id == application_id)
                         .order_by(col(Proposal.id).desc())).first()

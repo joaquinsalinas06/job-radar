@@ -1,4 +1,5 @@
 """Batch: tailor a CV per job, then fill/send the application or draft an email."""
+import asyncio
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
@@ -179,7 +180,149 @@ async def send_approved(application_ids: list[int]) -> None:
                 pending.append((application, job))
         if not pending:
             return
+        for application, job in [(a, j) for a, j in pending if a.mode == "agent"]:
+            if not already_sent(session, job.id):
+                await _agent_submit(session, application, job)
+        pending = [(a, j) for a, j in pending if a.mode != "agent"]
+        if not pending:
+            return
         async with browser_context() as context:
             for application, job in pending:
                 if not already_sent(session, job.id):
+                    if sent_today(session) >= get_settings().apply_daily_limit:
+                        logger.info("apply.daily_limit_reached")
+                        return
                     await _submit(session, application, job, context, send=True)
+
+
+# "Postular con Claude": the agent fills, you approve, the agent submits that exact version.
+
+def sent_today(session: Session) -> int:
+    start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    return len(session.exec(select(Application.id).where(
+        Application.status == "sent", col(Application.submitted_at) >= start.astimezone(timezone.utc))).all())
+
+
+def _agent_digest(job_id: int, pdf_path: str, answers: dict[str, str]) -> str:
+    return fingerprint(job_id, file_sha256(pdf_path), answers)
+
+
+def _as_plan(result, screenshot: str = "") -> FormPlan:
+    return FormPlan(filled=result.answers, unknown=result.needs_you, resume_attached=True, sent=result.submitted,
+                    problem=" · ".join(result.needs_you) or (result.notes if result.status == "blocked" else ""),
+                    screenshot=screenshot)
+
+
+async def _agent_prepare(job_id: int, change_note: str | None, report, position: int, total: int) -> int | None:
+    from services.apply import agent
+
+    with Session(engine) as session:
+        job = session.get(Job, job_id)
+        if not job or already_sent(session, job_id):
+            return None
+        report(step="Claude está llenando", current=f"{job.title} · {job.company}", done=position - 1, total=total)
+        application = Application(job_id=job_id, mode="agent")
+        url = form_url(job) or job.url
+        if not agent.agent_can_apply(url):
+            application.status = "needs_review"
+            application.error = "En este portal postulas tú (cuenta propia o Easy Apply): abre el aviso y adjunta el CV"
+            _save(session, application)
+            return application.id
+        try:
+            cv = edited_cv(session, job_id)
+            if not cv:
+                cv, _, _ = await build_cv(job, use_llm=False)
+                session.add(cv)
+                session.commit()
+            application.cv_generation_id, application.form_url = cv.id, url
+            _save(session, application)
+            pdf_path = str(Path(cv.pdf_path).resolve())
+            workdir = Path(get_settings().data_dir) / "applications" / str(application.id)
+            result = await agent.run_agent(job, url, pdf_path, workdir, "prepare", change_note=change_note)
+            plan = _as_plan(result)
+            application.answers = {"filled": result.answers, "unknown": result.needs_you,
+                                   "open": result.open_questions, "notes": result.notes}
+            if result.status == "ready" and not result.needs_you:
+                application.status = "drafted"
+                summary = {"company": job.company, "title": job.title, "form_url": url, "cv": Path(pdf_path).name,
+                           "answers": {q: a for q, a in result.answers.items() if q not in result.open_questions},
+                           "open_answers": {q: a for q, a in result.answers.items() if q in result.open_questions},
+                           "all_answers": result.answers}
+                proposal = proposals.propose(session, application, summary,
+                                             _agent_digest(job.id, pdf_path, result.answers), notify=True)
+                application.answers["notes"] = f"Esperando tu aprobación: «{proposal.code} sí» o apruébala aquí"
+            else:
+                application.status = "needs_review"
+                application.error = plan.problem or "Claude no pudo completar el formulario"
+            application.record_dir = write_record(application.id, job, url, pdf_path, plan)
+        except Exception as exc:
+            if type(exc).__name__ == "QuotaStop":
+                raise
+            logger.error("agent.prepare_failed", job_id=job_id, error=str(exc))
+            application.status, application.error = "failed", str(exc)[:500]
+        _save(session, application)
+        return application.id
+
+
+async def run_agent_batch(job_ids: list[int], report=lambda **_: None) -> list[int]:
+    """Prepare each chosen job with the agent, a few at a time. Nothing is submitted here."""
+    gate = asyncio.Semaphore(max(1, get_settings().agent_concurrency))
+    with Session(engine) as session:
+        notes = {}
+        for job_id in job_ids:  # a change you asked for by message is applied on the next attempt
+            for application in session.exec(select(Application).where(Application.job_id == job_id)):
+                latest = proposals.latest(session, application.id)
+                if latest and latest.status == "changes":
+                    notes[job_id] = latest.answer_text
+    total = len(job_ids)
+
+    async def one(position: int, job_id: int) -> int | None:
+        async with gate:
+            return await _agent_prepare(job_id, notes.get(job_id), report, position, total)
+
+    done = await asyncio.gather(*(one(i, j) for i, j in enumerate(job_ids, start=1)), return_exceptions=True)
+    for outcome in done:
+        if isinstance(outcome, Exception):
+            raise outcome  # QuotaStop: the batch shows why it stopped
+    return [d for d in done if d]
+
+
+async def _agent_submit(session: Session, application: Application, job: Job) -> None:
+    from services.apply import agent
+
+    proposal = proposals.latest(session, application.id)
+    approved = (proposal.summary or {}).get("all_answers") if proposal else None
+    if not approved or proposals.approved_digest(session, application.id) != proposal.digest:
+        return
+    if sent_today(session) >= get_settings().apply_daily_limit:
+        application.answers = {**(application.answers or {}), "notes": "Tope diario alcanzado: se envía mañana"}
+        _save(session, application)
+        return
+    cv = session.get(CVGeneration, application.cv_generation_id)
+    pdf_path = str(Path(cv.pdf_path).resolve())
+    url = application.form_url or form_url(job) or job.url
+    workdir = Path(get_settings().data_dir) / "applications" / str(application.id)
+
+    def matches(answers: dict[str, str]) -> bool:
+        return proposals.approved_digest(session, application.id) == _agent_digest(job.id, pdf_path, answers)
+
+    try:
+        result = await agent.run_agent(job, url, pdf_path, workdir, "submit", approved=approved, matches_approval=matches)
+    except Exception as exc:
+        if type(exc).__name__ == "QuotaStop":
+            raise
+        logger.error("agent.submit_failed", job_id=job.id, error=str(exc))
+        application.status, application.error = "failed", str(exc)[:500]
+        _save(session, application)
+        return
+    approval = {"code": proposal.code, "via": proposal.answered_via, "reply": proposal.answer_text,
+                "at": proposal.answered_at.isoformat() if proposal.answered_at else None}
+    if result.submitted:
+        application.status, application.submitted_at, application.error = "sent", datetime.now(timezone.utc), None
+        job.status = "applied"
+        session.add(job)
+    else:
+        application.status = "needs_review"
+        application.error = "No se envió: " + (" · ".join(result.needs_you) or result.notes or "revisa el registro")
+    application.record_dir = write_record(application.id, job, url, pdf_path, _as_plan(result), approval)
+    _save(session, application)

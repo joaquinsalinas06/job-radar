@@ -201,6 +201,23 @@ export interface PreviewJob {
   source: string
 }
 
+export interface Proposal {
+  id: number
+  code: string
+  application_id: number
+  status: 'pending' | 'approved' | 'rejected' | 'changes' | 'expired' | 'superseded'
+  summary: {
+    company?: string
+    title?: string
+    form_url?: string
+    cv?: string
+    answers?: Record<string, string>
+    open_answers?: Record<string, string>
+  } | null
+  answer_text: string | null
+  expires_at: string
+}
+
 export interface ApplicationRow {
   id: number
   job_id: number

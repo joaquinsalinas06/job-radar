@@ -2,15 +2,16 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { Camera, Check, ExternalLink, FileText, Inbox, Loader2, Send, Sparkles } from 'lucide-react'
+import { Bot, Camera, Check, ExternalLink, FileText, Inbox, Loader2, Send, Sparkles, X } from 'lucide-react'
 import { EmptyState, PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { ScoreBadge } from '@/components/score-badge'
 import {
-  getBatchStatus, listApplications, markSent, pdfUrl, planBatch, runBatch, screenshotUrl, sendApplications,
+  answerApproval, getBatchStatus, listApplications, listApprovals, markSent, pdfUrl, planBatch, runAgent, runBatch,
+  screenshotUrl, sendApplications,
 } from '@/lib/api'
-import type { ApplicationRow, BatchPlan, BatchStatus, PreviewJob } from '@/lib/types'
+import type { ApplicationRow, BatchPlan, BatchStatus, PreviewJob, Proposal } from '@/lib/types'
 import { Working } from '@/components/working'
 
 const ACTIONS = { tailor: 'Generar CVs', apply: 'Llenar postulaciones', email: 'Redactar correos' }
@@ -33,12 +34,14 @@ export default function ApplyPage() {
   const [picked, setPicked] = useState<Set<number>>(new Set())
   const [approved, setApproved] = useState<Set<number>>(new Set())
   const [rows, setRows] = useState<ApplicationRow[]>([])
+  const [pending, setPending] = useState<Proposal[]>([])
   const [thinking, setThinking] = useState(false)
   const [running, setRunning] = useState(false)
   const [batch, setBatch] = useState<BatchStatus | null>(null)
 
   const refresh = useCallback(() => {
     listApplications().then(setRows).catch(fail)
+    listApprovals().then((all) => setPending(all.filter((p) => p.status === 'pending'))).catch(fail)
     getBatchStatus().then((s) => {
       setRunning(s.status === 'running')
       setBatch(s)
@@ -73,6 +76,17 @@ export default function ApplyPage() {
       .then(() => { setRunning(true); setPlan(null); setJobs([]) })
       .catch(fail)
   }
+
+  const withClaude = () => {
+    runAgent([...picked])
+      .then(() => { setRunning(true); setPlan(null); setJobs([]) })
+      .catch(fail)
+  }
+
+  const decide = (proposal: Proposal, decision: 'approve' | 'reject') =>
+    answerApproval(proposal.id, decision)
+      .then(() => { if (decision === 'approve') setRunning(true); refresh() })
+      .catch(fail)
 
   const toggle = (set: Set<number>, id: number) => {
     const next = new Set(set)
@@ -128,9 +142,46 @@ export default function ApplyPage() {
               Pedirme el sí por mensaje
             </label>
           )}
-          <Button size="sm" onClick={execute} disabled={picked.size === 0 || running}>
-            {sendsForReal ? `Preparar y pedirme el sí (${picked.size})` : `Ejecutar (${picked.size})`}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={execute} disabled={picked.size === 0 || running}>
+              {sendsForReal ? `Preparar y pedirme el sí (${picked.size})` : `Ejecutar (${picked.size})`}
+            </Button>
+            <Button size="sm" variant="outline" onClick={withClaude} disabled={picked.size === 0 || running}
+              title="Claude llena cada formulario con tu mini yo y te pide el sí antes de enviar">
+              <Bot className="size-3.5" /> Postular con Claude ({picked.size})
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {pending.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="text-sm font-medium">Esperan tu sí ({pending.length})</h3>
+          {pending.map((p) => (
+            <div key={p.id} className="surface rise space-y-2 p-3">
+              <div className="flex items-center gap-3 text-sm">
+                <span className="font-mono text-xs text-muted-foreground">{p.code}</span>
+                <span className="flex-1 truncate">{p.summary?.title} · {p.summary?.company}</span>
+                <Button size="sm" onClick={() => decide(p, 'approve')} disabled={running}><Check /> Aprobar y enviar</Button>
+                <Button size="sm" variant="ghost" onClick={() => decide(p, 'reject')}><X /> Descartar</Button>
+              </div>
+              {p.summary?.cv && <p className="text-xs text-muted-foreground">CV: {p.summary.cv}</p>}
+              <dl className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-3 gap-y-1 text-xs">
+                {Object.entries(p.summary?.answers ?? {}).map(([q, a]) => (
+                  <div key={q} className="contents"><dt className="truncate text-muted-foreground">{q}</dt><dd className="truncate">{a}</dd></div>
+                ))}
+              </dl>
+              {Object.entries(p.summary?.open_answers ?? {}).map(([q, a]) => (
+                <div key={q} className="space-y-1 text-xs">
+                  <p className="text-muted-foreground">Me pidieron: {q}</p>
+                  <p className="whitespace-pre-wrap">{a}</p>
+                </div>
+              ))}
+              <p className="text-xs text-muted-foreground">
+                También puedes responder «{p.code} sí» por tu canal, o «{p.code}» y el cambio para que Claude lo rehaga.
+              </p>
+            </div>
+          ))}
         </div>
       )}
 

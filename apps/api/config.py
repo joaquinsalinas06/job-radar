@@ -41,6 +41,14 @@ class Settings(BaseSettings):
     approval_owner: str = "me"  # the only sender whose replies count
     approval_ttl_hours: int = 12
 
+    # "Postular con Claude": an agent fills each form with your mini yo, then waits for your yes
+    mini_yo_dir: str = "./data/mini-yo"
+    agent_model: str = "sonnet"  # filling forms does not need a bigger model
+    agent_headless: bool = False  # false: you can watch the browser while it fills
+    agent_max_turns: int = 80
+    agent_concurrency: int = 2  # forms filled at the same time
+    apply_daily_limit: int = 20  # submissions per day, whoever approved them
+
     # Database
     database_url: str = "sqlite:///./data/jobs.db"
 

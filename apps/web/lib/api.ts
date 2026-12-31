@@ -3,6 +3,7 @@ import type { CVKeyword,
   ATSResult,
   BatchPlan,
   BatchStatus,
+  Proposal,
   ChatMessage,
   ChatThread,
   CVBulletRow,
@@ -259,6 +260,10 @@ export const listApplications = () => apiFetch<ApplicationRow[]>('/api/applicati
 export const sendApplications = (ids: number[]) =>
   send<{ status: string }>('/api/applications/send', 'POST', { application_ids: ids })
 export const screenshotUrl = (id: number) => `${API_URL}/api/applications/${id}/screenshot`
+export const runAgent = (jobIds: number[]) => send<{ status: string }>('/api/agent/run', 'POST', { job_ids: jobIds })
+export const listApprovals = () => apiFetch<Proposal[]>('/api/approvals')
+export const answerApproval = (id: number, decision: 'approve' | 'reject') =>
+  send<{ status: string }>(`/api/approvals/${id}/${decision}`, 'POST', {})
 
 // Insights
 export const getJobContext = (id: number) => apiFetch<JobContext>(`/api/jobs/${id}/context`)

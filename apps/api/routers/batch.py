@@ -11,7 +11,8 @@ from sqlmodel import Session, col, select
 
 from apps.api.database import Application, Job, Proposal, get_session
 from services.apply import proposals
-from services.apply.runner import run_batch, send_approved
+from services.apply.agent import mini_yo_is_example
+from services.apply.runner import run_agent_batch, run_batch, send_approved
 from services.llm.claude import claude_available, run_skill
 from services.matching.location import location_score
 from services.ranking_config import load_ranking
@@ -156,8 +157,35 @@ async def send(body: SendIn, background_tasks: BackgroundTasks, session: Session
 
 @router.get("/approvals")
 async def list_approvals(session: SessionDep) -> list[dict]:
+    proposals.expire_old(session)
     rows = session.exec(select(Proposal).order_by(col(Proposal.id).desc()).limit(100)).all()
     return [p.model_dump() for p in rows]
+
+
+class AgentRunIn(BaseModel):
+    job_ids: list[int] = Field(min_length=1, max_length=_MAX_BATCH)
+
+
+@router.post("/agent/run")
+async def agent_run(body: AgentRunIn, background_tasks: BackgroundTasks) -> dict:
+    """«Postular con Claude»: the agent fills each chosen form and asks for your yes. It submits nothing."""
+    if not claude_available():
+        raise HTTPException(status_code=503, detail="Claude Code no está instalado")
+    if mini_yo_is_example():
+        raise HTTPException(status_code=409, detail="Primero crea tu mini yo: copia knowledge/mini-yo a data/mini-yo y llénalo")
+    return _start(background_tasks, run_agent_batch, body.job_ids, _state.update)
+
+
+@router.post("/approvals/{proposal_id}/{decision}")
+async def answer_approval(proposal_id: int, decision: Literal["approve", "reject"],
+                          background_tasks: BackgroundTasks, session: SessionDep) -> dict:
+    """Your yes or no in the app, for one proposal. A yes submits that exact version right away."""
+    proposal = proposals.answer_in_app(session, proposal_id, decision == "approve")
+    if proposal is None:
+        raise HTTPException(status_code=409, detail="Esa propuesta ya no está vigente")
+    if proposal.status == "approved":
+        return _start(background_tasks, send_approved, [proposal.application_id])
+    return {"status": proposal.status}
 
 
 @router.post("/approvals/poll")
