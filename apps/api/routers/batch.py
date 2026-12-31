@@ -9,7 +9,8 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 
-from apps.api.database import Application, Job, get_session
+from apps.api.database import Application, Job, Proposal, get_session
+from services.apply import proposals
 from services.apply.runner import run_batch, send_approved
 from services.llm.claude import claude_available, run_skill
 from services.matching.location import location_score
@@ -144,8 +145,30 @@ class SendIn(BaseModel):
 
 
 @router.post("/applications/send")
-async def send(body: SendIn, background_tasks: BackgroundTasks) -> dict:
-    return _start(background_tasks, send_approved, body.application_ids)
+async def send(body: SendIn, background_tasks: BackgroundTasks, session: SessionDep) -> dict:
+    """Your tick in the app is your yes for the version in the capture. Already approved by message also goes."""
+    ready = [i for i in body.application_ids
+             if proposals.approve_from_web(session, i) or proposals.approved_digest(session, i)]
+    if not ready:
+        raise HTTPException(status_code=409, detail="Ninguna tiene una aprobación vigente: vuelve a llenarlas")
+    return _start(background_tasks, send_approved, ready)
+
+
+@router.get("/approvals")
+async def list_approvals(session: SessionDep) -> list[dict]:
+    rows = session.exec(select(Proposal).order_by(col(Proposal.id).desc()).limit(100)).all()
+    return [p.model_dump() for p in rows]
+
+
+@router.post("/approvals/poll")
+async def poll_approvals(background_tasks: BackgroundTasks, session: SessionDep) -> dict:
+    """Read your replies; what you approved is submitted right away."""
+    changed = proposals.poll(session)
+    approved = [p.application_id for p in changed if p.status == "approved"]
+    started = bool(approved) and _state["status"] != "running"
+    if started:
+        _start(background_tasks, send_approved, approved)
+    return {"changed": [{"code": p.code, "status": p.status} for p in changed], "sending": approved if started else []}
 
 
 @router.post("/applications/{application_id}/mark-sent")

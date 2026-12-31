@@ -6,6 +6,7 @@ LinkedIn Easy Apply and Workday are multi-step and are left to you.
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 import frontmatter
 import structlog
@@ -42,6 +43,7 @@ class FormPlan:
     resume_attached: bool = False
     captcha: bool = False
     sent: bool = False
+    awaiting_approval: bool = False  # complete, but you have not approved this exact version
     problem: str = ""
     screenshot: str = ""
 
@@ -109,7 +111,9 @@ def blocking_reasons(plan: FormPlan, profile: dict) -> list[str]:
     return reasons
 
 
-async def fill_form(page, job: Job, pdf_path: str, send: bool) -> FormPlan:
+async def fill_form(page, job: Job, pdf_path: str, send: bool,
+                    may_send: Callable[[FormPlan], bool] | None = None) -> FormPlan:
+    """Submits only if send is true AND may_send says you approved exactly what is on the page."""
     plan = FormPlan()
     profile = applicant_profile()
     await page.goto(form_url(job), timeout=60_000)
@@ -152,6 +156,9 @@ async def fill_form(page, job: Job, pdf_path: str, send: bool) -> FormPlan:
         plan.problem = " · ".join(reasons)
         return plan
     if not send:
+        return plan
+    if may_send is None or not may_send(plan):
+        plan.awaiting_approval = True
         return plan
 
     button = page.get_by_role("button", name=re.compile(r"submit|apply|enviar|postular", re.I)).last

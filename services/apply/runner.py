@@ -8,7 +8,10 @@ from sqlmodel import Session, col, select
 
 from apps.api.config import get_settings
 from apps.api.database import Application, CVGeneration, Job, engine
-from services.apply.forms import applicant_profile, fill_form, form_url
+from services.apply import proposals
+from services.apply.approval import file_sha256, fingerprint
+from services.apply.forms import FormPlan, applicant_profile, fill_form, form_url
+from services.apply.record import write_record
 from services.browser.session import browser_context
 from services.cv.tailor import build_cv
 
@@ -57,21 +60,50 @@ def _save(session: Session, application: Application) -> None:
     session.commit()
 
 
+def _summary(job: Job, url: str | None, pdf_path: str, plan: FormPlan) -> dict:
+    return {"company": job.company, "title": job.title, "form_url": url, "cv": Path(pdf_path).name,
+            "answers": plan.filled}
+
+
 async def _submit(session: Session, application: Application, job: Job, context, send: bool) -> None:
+    """Fill the form. Submit only if send is true and you approved this exact version;
+    otherwise ask you (by message when the application was started in "auto" mode)."""
     send = send and not get_settings().apply_dry_run
     cv = session.get(CVGeneration, application.cv_generation_id)
+    pdf_path = str(Path(cv.pdf_path).resolve())
+    cv_sha = file_sha256(pdf_path)
+    url = form_url(job)
+
+    def may_send(plan: FormPlan) -> bool:
+        return proposals.approved_digest(session, application.id) == fingerprint(job.id, cv_sha, plan.filled)
+
     page = await context.new_page()
     try:
-        plan = await fill_form(page, job, str(Path(cv.pdf_path).resolve()), send=send)
+        plan = await fill_form(page, job, pdf_path, send=send, may_send=may_send)
+        application.form_url = url
         application.answers = {"filled": plan.filled, "unknown": plan.unknown}
         application.screenshot_path = plan.screenshot
         application.error = plan.problem or None
+        approval = None
         if plan.sent:
-            application.status = "sent"
+            application.status, application.submitted_at = "sent", datetime.now(timezone.utc)
             job.status = "applied"
             session.add(job)
+            done = proposals.latest(session, application.id)
+            approval = {"code": done.code, "via": done.answered_via, "reply": done.answer_text,
+                        "at": done.answered_at.isoformat() if done.answered_at else None} if done else None
+        elif plan.problem:
+            application.status = "needs_review"
         else:
-            application.status = "needs_review" if plan.problem else "drafted"
+            application.status = "drafted"
+            digest = fingerprint(job.id, cv_sha, plan.filled)
+            if proposals.approved_digest(session, application.id) != digest:
+                proposal = proposals.propose(session, application, _summary(job, url, pdf_path, plan), digest,
+                                             notify=application.mode == "auto")
+                application.answers["notes"] = (
+                    f"Esperando tu aprobación: responde «{proposal.code} sí» o apruébala aquí"
+                    if proposal.channel != "web" else "Revisa la captura y apruébala para enviarla")
+        application.record_dir = write_record(application.id, job, url, pdf_path, plan, approval)
     except Exception as exc:
         logger.error("apply.failed", job_id=job.id, error=str(exc))
         application.status, application.error = "failed", str(exc)[:500]
@@ -81,7 +113,8 @@ async def _submit(session: Session, application: Application, job: Job, context,
 
 
 async def run_batch(job_ids: list[int], action: str, mode: str, report=lambda **_: None) -> list[int]:
-    """action: tailor | apply | email. mode "auto" sends without review (verbatim bullets only)."""
+    """action: tailor | apply | email. Nothing is submitted here: every complete form waits for your yes.
+    mode "auto" asks for it by message (verbatim bullets only); "review" waits for you in the app."""
     created: list[int] = []
     with Session(engine) as session:
         prepared: list[tuple[Application, Job]] = []
@@ -121,7 +154,7 @@ async def run_batch(job_ids: list[int], action: str, mode: str, report=lambda **
                 async with browser_context() as context:
                     for position, (application, job) in enumerate(prepared, start=1):
                         report(step="Llenando formulario", current=f"{job.title} · {job.company}", done=position - 1, total=len(prepared))
-                        await _submit(session, application, job, context, send=mode == "auto")
+                        await _submit(session, application, job, context, send=False)
             except Exception as exc:
                 logger.error("batch.browser_failed", error=str(exc))
                 for application, _ in prepared:
@@ -132,7 +165,7 @@ async def run_batch(job_ids: list[int], action: str, mode: str, report=lambda **
 
 
 async def send_approved(application_ids: list[int]) -> None:
-    """The one click after review: refill each approved form and submit it."""
+    """Refill each approved form and submit it, only if what is on the page is what you approved."""
     with Session(engine) as session:
         applications = session.exec(
             select(Application).where(col(Application.id).in_(application_ids), Application.status == "drafted")
@@ -140,7 +173,7 @@ async def send_approved(application_ids: list[int]) -> None:
         pending = []
         for application in applications:
             job = session.get(Job, application.job_id)
-            if job and application.screenshot_path and not already_sent(session, job.id):
+            if job and proposals.approved_digest(session, application.id) and not already_sent(session, job.id):
                 pending.append((application, job))
         if not pending:
             return

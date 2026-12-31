@@ -160,8 +160,29 @@ class Application(SQLModel, table=True):
     answers: Optional[dict] = Field(default=None, sa_column=Column(JSON(none_as_null=True)))
     screenshot_path: Optional[str] = None
     error: Optional[str] = None
+    form_url: Optional[str] = None
+    record_dir: Optional[str] = None  # data/applications/<id>: what was sent, exactly
+    submitted_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class Proposal(SQLModel, table=True):
+    """One question to you before one send: "this is what I filled, may I send it?"."""
+    __tablename__ = "proposal"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    code: str = Field(unique=True, index=True)  # what you write back: "A12 si"
+    application_id: int = Field(foreign_key="application.id", index=True)
+    digest: str  # fingerprint of the answers and CV you approve; any change needs a new yes
+    summary: Optional[dict] = Field(default=None, sa_column=Column(JSON(none_as_null=True)))
+    status: str = Field(default="pending", index=True)  # pending | approved | rejected | changes | expired | superseded
+    channel: str = "file"
+    answer_text: Optional[str] = None
+    answered_via: Optional[str] = None  # channel name, or "web" when you approved in the app
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    expires_at: datetime
+    answered_at: Optional[datetime] = None
 
 
 def _migrate_new_columns(conn) -> None:
@@ -196,6 +217,11 @@ def _migrate_new_columns(conn) -> None:
         conn.execute(text("ALTER TABLE cvgeneration ADD COLUMN custom BOOLEAN NOT NULL DEFAULT 0"))
     except Exception:
         pass  # column already exists
+    for col_name, col_type in (("form_url", "VARCHAR"), ("record_dir", "VARCHAR"), ("submitted_at", "DATETIME")):
+        try:
+            conn.execute(text(f"ALTER TABLE application ADD COLUMN {col_name} {col_type}"))
+        except Exception:
+            pass  # column already exists
 
 
 def _create_vec_tables(conn) -> None:

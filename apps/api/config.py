@@ -35,6 +35,12 @@ class Settings(BaseSettings):
     data_dir: str = "./data"
     apply_dry_run: bool = False  # true: fill forms and screenshot, never click submit
 
+    # Approval before each send: "file" is the test channel (data/approvals/outbox|inbox.jsonl).
+    # A WhatsApp channel (Hayloft) plugs in here once it has a real way in and out.
+    approval_channel: str = "file"
+    approval_owner: str = "me"  # the only sender whose replies count
+    approval_ttl_hours: int = 12
+
     # Database
     database_url: str = "sqlite:///./data/jobs.db"
 

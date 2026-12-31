@@ -39,8 +39,15 @@ Para iniciar sesión en LinkedIn una vez, en el navegador dedicado: `.venv/bin/p
 | `JOOBLE_API_KEY` | fuente Jooble |
 | `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET` | fuente Reddit |
 | `APPLY_DRY_RUN=true` | llena formularios sin enviar |
+| `APPROVAL_CHANNEL`, `APPROVAL_OWNER`, `APPROVAL_TTL_HOURS` | canal para pedirte el sí antes de cada envío (`file` es el de prueba), quién puede aprobar, y cuántas horas dura un sí (12) |
 
 Pesos, umbrales, ubicaciones y modelo: `config/ranking.yaml` (o Ajustes → Ranking). Preguntas a Kev: `config/classifier.yaml`. Fuentes: `config/sources.yaml`.
+
+## Aprobación antes de enviar
+
+Nada se envía sin tu sí. Cuando un formulario queda completo, Job Radar crea una propuesta con un código (por ejemplo `A123`) que cubre exactamente ese CV y esas respuestas. Apruebas marcándola en **Postular** o, en modo `auto`, respondiendo `A123 sí` por el canal (`A123 no` la descarta). Si al volver a llenar el formulario algo cambia, se pide un sí nuevo. El sí vence a las 12 horas. Cada postulación queda guardada en `data/applications/<id>/`: la oferta, el PDF enviado, las respuestas, las capturas y tu aprobación.
+
+Con el canal de prueba (`file`), las propuestas se escriben en `data/approvals/outbox.jsonl` y respondes con `python scripts/approvals.py reply "A123 sí"`; `python scripts/approvals.py poll` lee las respuestas y envía lo aprobado.
 
 ## Límites
 

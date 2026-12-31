@@ -109,7 +109,7 @@ export default function ApplyPage() {
           </p>
           {sendsForReal && (
             <p className="text-xs text-amber-400">
-              Al ejecutar se ENVÍAN las postulaciones sin revisión (las que no tengan preguntas pendientes).
+              Las que queden completas te llegan por mensaje con un código. Solo se envía la que apruebes respondiendo «código sí».
             </p>
           )}
           {jobs.length === 0 && plan.understood !== false && <p className="text-xs text-muted-foreground">Ninguna oferta cumple el filtro.</p>}
@@ -125,11 +125,11 @@ export default function ApplyPage() {
             <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
               <input type="checkbox" checked={plan.mode === 'auto'}
                 onChange={(e) => setPlan({ ...plan, mode: e.target.checked ? 'auto' : 'review' })} />
-              Enviar sin revisar
+              Pedirme el sí por mensaje
             </label>
           )}
           <Button size="sm" onClick={execute} disabled={picked.size === 0 || running}>
-            {sendsForReal ? `Enviar ${picked.size} postulaciones` : `Ejecutar (${picked.size})`}
+            {sendsForReal ? `Preparar y pedirme el sí (${picked.size})` : `Ejecutar (${picked.size})`}
           </Button>
         </div>
       )}
